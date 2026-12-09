@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "app": "Test Craft",
+  "repository": "BBmathteacher/Test-Craft",
+  "version": "0.8",
+  "stage": "開発中",
+  "publicUrl": "https://bbmathteacher.github.io/Test-Craft/",
+  "updatedAt": "2026-12-09T14:30:00+09:00",
+  "features": [
+    {
+      "id": "create",
+      "title": "テストの作成・編集（問題・配点）",
+      "implemented": true,
+      "verified": false,
+      "released": true,
+      "evidence": "index.html（2026-12-02 試作 v0.8 をアップロード）。GitHub Pages「pages build and deployment」成功（run 46758403320, 2026-12-01, 3e291c6）"
+    },
+    {
+      "id": "manage",
+      "title": "テスト管理（端末内保存）",
+      "implemented": true,
+      "verified": false,
+      "released": true,
+      "evidence": "index.html（localStorage）。GitHub Pages「pages build and deployment」成功（run 46758403320, 2026-12-01, 3e291c6）"
+    },
+    {
+      "id": "take-grade",
+      "title": "受験・答案確定・採点結果",
+      "implemented": true,
+      "verified": false,
+      "released": true,
+      "evidence": "index.html。GitHub Pages「pages build and deployment」成功（run 46758403320, 2026-12-01, 3e291c6）"
+    },
+    {
+      "id": "cloud",
+      "title": "クラウド保存・生徒への配信",
+      "implemented": false,
+      "verified": false,
+      "released": false,
+      "evidence": "Firebase 未使用（端末内保存のみ）"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "history",
+      "title": "開発履歴の記録（現状は試作の一括アップロードのみ）",
+      "status": "未着手",
+      "priority": "中"
+    },
+    {
+      "id": "cloud",
+      "title": "クラウド保存と配信の方式決定",
+      "status": "未着手",
+      "priority": "中"
+    }
+  ],
+  "bugs": [],
+  "tests": {
+    "lastRunAt": null,
+    "passed": null,
+    "failed": null,
+    "skipped": null,
+    "source": "リポジトリに自動テストなし"
+  },
+  "deploy": {
+    "status": "success",
+    "at": "2026-12-01T22:19:44Z",
+    "url": "https://bbmathteacher.github.io/Test-Craft/",
+    "source": "GitHub Pages run 46758403320"
+  },
+  "dependencies": [
+    {
+      "app": "BB Education",
+      "status": "implemented",
+      "kind": "ポータルからのリンク（2026-12-09 確認）"
+    },
+    {
+      "app": "Math Practice",
+      "status": "planned",
+      "kind": "反復確認テスト（Math Practice 側の提案文書のみ）"
+    }
+  ],
+  "resources": {
+    "firebaseProject": null,
+    "notes": "容量・読み書き回数は Dev Core の Resource Monitor で管理。未取得の値は null"
+  },
+  "handover": "HANDOVER.md"
+}
