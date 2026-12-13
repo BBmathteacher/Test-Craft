@@ -12,6 +12,8 @@ import { sealPackage, buildUnlockVerifiers, randomDigits, newShare } from '../co
 import { SPARE_RULES } from '../core/retest.js';
 import { PAUSE_POLICIES, normalizePause } from '../core/exam-session.js';
 import { engineBadge, provenance, provenanceWarnings } from '../integrations/engines.js';
+import { detect, detectLines, applyCandidate, basis } from '../core/ocr-suspects.js';
+import { makeCorrection } from '../core/correction-record.js';
 
 export const STEPS = ['テスト作成', 'ファイル選択・撮影', 'トリミング', 'SPECTRA解析', '原画像と比較', '生徒画面の確認', '模範解答・解答欄', '配点・順序・時間', '最終承認', '配信'];
 
@@ -252,7 +254,8 @@ function step3(el) {
       if (p.analysis && !all) continue;
       try {
         const r = await S.ctx.spectra.analyze({ image: S.images.get(p.imageSha), sha: p.imageSha, index: p.index });
-        p.analysis = { engine: r.engine, status: r.status, note: r.note || '', unreadable: r.unreadable || [], figures: r.figures || [], at: Date.now() };
+        p.analysis = { engine: r.engine, status: r.status, note: r.note || '', unreadable: r.unreadable || [], figures: r.figures || [], at: Date.now(),
+          ocrMath: r.math || '', ocrLines: r.mathLines || [] }; // 誤認識候補と教員修正の記録に使う（解析結果のまま保持）
         if (r.text || r.math) {
           const { problem } = editProblem(p, { text: r.text, math: r.math });
           Object.assign(p, problem);
@@ -289,11 +292,27 @@ function step4(el) {
 function compareHtml(p, i) {
   return `<div class="qhead"><b>問${i + 1}</b>${p.analysis ? statusBadge(p.analysis.status) : ''}${qBadge(p)}</div>
     <div class="compare"><div><img src="${S.images.get(p.imageSha) || ''}" alt="原画像 問${i + 1}">${p.analysis?.unreadable?.length ? `<p class="notice">判読不能：${p.analysis.unreadable.map(esc).join('、')}</p>` : ''}${p.analysis?.note ? `<p class="small muted">${esc(p.analysis.note)}</p>` : ''}
+      ${suspectsHtml(p)}
       ${p.analysis?.status === 'review' ? `<label class="inline"><input type="checkbox" data-c="checked" ${p.analysis.teacherChecked ? 'checked' : ''}> 原画像と照合し、問題文・数式を確認した</label>` : ''}</div>
     <div><label>問題文<textarea data-f="text">${esc(p.text)}</textarea></label>
     <label>数式<input data-f="math" value="${esc(p.math)}" autocomplete="off" spellcheck="false"></label>
     <div class="small muted">表示：</div><div class="qtext" data-prev>${richText(p.text)} ${mathHtml(p.math)}</div>
     <label class="inline"><input type="checkbox" data-f="useFigure" ${p.useFigure ? 'checked' : ''}> 図表は原画像を生徒に表示する</label></div></div>`;
+}
+// 誤認識の候補（読み取り結果の式だけから、数式の形で推定）。本文は書き換えない。
+function suspectsOf(p) {
+  const a = p.analysis;
+  if (!a || a.status !== 'review' || !a.ocrMath) return [];
+  return [...detect(a.ocrMath), ...detectLines(a.ocrLines || [])];
+}
+function suspectsHtml(p) {
+  const list = suspectsOf(p);
+  if (!list.length) return '';
+  const pristine = basis(p.math) === basis(p.analysis.ocrMath);
+  const conf = { high: '高', medium: '中', low: '低' };
+  return `<div class="notice small"><b>読み違いの可能性（原画像で確認してください）</b><ul>${list.map((s, k) => `<li>${esc(s.label)}：「${esc(s.found)}」${s.candidate != null ? ` → 「${esc(s.candidate.trim())}」` : ''}（可能性 ${conf[s.confidence]}）<br><span class="muted">${esc(s.reason)}</span>
+    ${s.candidate != null && s.line == null ? ` <button class="btn small ghost" data-sus="${k}" ${pristine ? '' : 'disabled title="数式欄を修正済みのため、手で直してください"'}>候補を数式欄に入れる</button>` : ''}</li>`).join('')}</ul>
+    <p class="muted">候補は自動では反映しません。数式として正しくても、原画像と同じとは限りません。</p></div>`;
 }
 function bindCompare(p) {
   const box = document.getElementById('pi-' + p.id);
@@ -304,10 +323,23 @@ function bindCompare(p) {
     const useFigure = box.querySelector('[data-f="useFigure"]').checked;
     const { problem, changed: ch } = editProblem(cur, { text, math, useFigure, figure: useFigure ? { imageHash: cur.imageSha } : null });
     Object.assign(cur, problem);
+    // 教員修正の記録（数式の文字列だけ。端末の作業データに残し、外部へは送らない）
+    if (cur.analysis?.ocrMath != null && ch) cur.analysis = { ...cur.analysis, correction: makeCorrection(cur.analysis.ocrMath, math, { engine: cur.analysis.engine, suspectsFlagged: suspectsOf(cur).length }) };
     if (ch) { S.runner.request(cur); changed(); box.querySelector('.qhead').innerHTML = compareHtml(cur, S.ws.problems.indexOf(cur)).match(/<div class="qhead">([\s\S]*?)<\/div>/)[1]; }
   }, 700);
   const chk = box.querySelector('[data-c="checked"]');
   if (chk) chk.onchange = () => { const cur = S.ws.problems.find((x) => x.id === p.id); cur.analysis = { ...cur.analysis, teacherChecked: chk.checked }; changed(); };
+  box.querySelectorAll('[data-sus]').forEach((b) => b.onclick = () => {
+    const cur = S.ws.problems.find((x) => x.id === p.id);
+    const sus = suspectsOf(cur)[Number(b.dataset.sus)];
+    const inp = box.querySelector('[data-f="math"]');
+    inp.value = applyCandidate(cur.analysis.ocrMath, sus);
+    // 候補を入れた後も、原画像との照合をやり直す
+    cur.analysis = { ...cur.analysis, teacherChecked: false };
+    if (chk) chk.checked = false;
+    inp.dispatchEvent(new Event('input'));
+    box.querySelectorAll('[data-sus]').forEach((x) => { x.disabled = true; });
+  });
   box.querySelectorAll('[data-f]').forEach((inp) => inp.addEventListener(inp.type === 'checkbox' ? 'change' : 'input', () => {
     box.querySelector('[data-prev]').innerHTML = `${richText(box.querySelector('[data-f="text"]').value)} ${mathHtml(box.querySelector('[data-f="math"]').value)}`;
     apply();

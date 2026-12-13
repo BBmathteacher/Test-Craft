@@ -114,9 +114,21 @@ try {
     report.ocr = ocr;
     assert.match(ocr[0].text, /次の計算をせよ/); assert.match(ocr[2].text, /次の方程式を解け/);
     const correct = ['3^2-4', '1/2+1/3', 'x^2-5x+6=0'];
+    // 読み違いの可能性（数式の形からの候補）が表示される。候補は自動では反映されない
+    report.suspects = await items().evaluateAll((els) => els.map((e) => [...e.querySelectorAll('.notice li')].map((li) => li.textContent.replace(/\s+/g, ' ').trim())));
+    for (let i = 0; i < 3; i++) assert.equal(await items().nth(i).locator('[data-f="math"]').inputValue(), ocr[i].math, '候補は自動で反映しない');
     for (let i = 0; i < 3; i++) {
       const it = items().nth(i);
-      if (ocr[i].math !== correct[i]) await it.locator('[data-f="math"]').fill(correct[i]);
+      // 候補が正しい式と一致するなら、教員が候補ボタンで入れる（入れた後も照合の確認をやり直す）
+      const btns = it.locator('[data-sus]');
+      for (let k = 0; k < await btns.count(); k++) {
+        await btns.nth(k).click();
+        if (await it.locator('[data-f="math"]').inputValue() === correct[i]) { report.candidateUsed = [...(report.candidateUsed || []), i + 1]; break; }
+        await it.locator('[data-f="math"]').fill(ocr[i].math); // 合わない候補は元に戻す
+        break;
+      }
+      if (await it.locator('[data-c="checked"]').count()) assert.equal(await it.locator('[data-c="checked"]').isChecked(), false);
+      if (await it.locator('[data-f="math"]').inputValue() !== correct[i]) await it.locator('[data-f="math"]').fill(correct[i]);
       // 問3だけは照合の確認をまだしない（承認が止まることを後で確かめる）
       if (i < 2) await it.locator('[data-c="checked"]').check();
     }

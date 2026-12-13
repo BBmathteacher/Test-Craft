@@ -84,3 +84,11 @@ test('トークン未入力なら送信せず手入力に戻す', async () => {
   const r = await sp.analyze({ sha: 'c'.repeat(64) });
   assert.equal(r.status, 'manual'); assert.equal(srv.calls.length, 0);
 });
+
+test('先頭のマイナスが「ー」と読まれた式の行を、問題文と取り違えない', () => {
+  const r = fromSections([{ problems: [{ problem_id: 'p', original_transcription: ['(1) 次の計算をしなさい。', 'ー(-8) + 2', '一2+3'], image_quality: 'REVIEW' }] }]);
+  assert.equal(r.text, '次の計算をしなさい。');
+  assert.equal(r.math, 'ー(-8) + 2 一2+3');
+  assert.deepEqual(r.mathLines, ['ー(-8) + 2', '一2+3']);
+  assert.equal(r.status, 'review');
+});

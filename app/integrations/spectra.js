@@ -98,7 +98,10 @@ export class HttpSpectra {
 // SPECTRA の test-craft 出力（sections）→ Test Craft の問題（1つ目の小問を採用し、残りは参考として保持）
 // 構造化された problem_text・formulas が空の場合（無料の OCR など）は、読み取った行（original_transcription）から
 // 日本語を含む行を問題文、それ以外を数式の候補とし、必ず「要確認」にする。
-const JA = /[぀-ヿ一-鿿]/;
+// かな・漢字が2文字以上ある行を問題文とする。先頭のマイナスが長音符「ー」や漢字の「一」と読まれた式の行を、
+// 問題文と取り違えないため（解析の研究で確認した誤り）。
+const KANA_KANJI = '\u3040-\u30fb\u30fd-\u30ff\u4e01-\u9fff';
+const JA = new RegExp(`[${KANA_KANJI}].*[${KANA_KANJI}]`);
 export function fromSections(sections, { sessionMode = 'FREE' } = {}) {
   const engine = sessionMode === 'MOCK' ? 'spectra-mock' : 'spectra-http';
   const problems = sections.flatMap((s) => s.problems || []);
@@ -109,11 +112,13 @@ export function fromSections(sections, { sessionMode = 'FREE' } = {}) {
   let math = latex[0] || '';
   const notes = [];
   let fallback = false;
+  let mathLines = [];
   if (!text && !math && (p.original_transcription || []).length) {
     fallback = true;
     const lines = p.original_transcription.map((l) => String(l).trim()).filter(Boolean);
     text = lines.filter((l) => JA.test(l)).map((l) => l.replace(/^[(（]\s*\d+\s*[)）]\s*/, '')).join('\n');
-    math = lines.filter((l) => !JA.test(l)).join(' ');
+    mathLines = lines.filter((l) => !JA.test(l));
+    math = mathLines.join(' ');
     notes.push('文字の読み取り結果です。数式（指数・分数・根号）は読み違えやすいため、原画像と照合して修正してください');
   }
   if (sessionMode === 'MOCK') notes.push('MOCK：画像は解析していません');
@@ -121,7 +126,7 @@ export function fromSections(sections, { sessionMode = 'FREE' } = {}) {
   const unreadable = (p.unreadable || []).map((u) => u.description || String(u));
   return {
     status: fallback || unreadable.length || (p.image_quality && p.image_quality !== 'PASS') || sessionMode === 'MOCK' ? 'review' : 'done',
-    engine, text, math, mathAll: latex,
+    engine, text, math, mathAll: latex, mathLines,
     figures: (p.figures_tables || []).map((f) => ({ kind: f.kind, description: f.description })),
     unreadable, note: notes.join(' / '),
     modelAnswers: p.model_answers || [],
