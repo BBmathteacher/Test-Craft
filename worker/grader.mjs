@@ -16,6 +16,9 @@ const once = args.includes('--once');
 const interval = Math.max(60, Number(opt('--interval') || 300));
 const onlyExam = opt('--exam');
 const LOOKBACK_MS = 3 * 24 * 3600 * 1000; // 終了後3日以内の試験だけを対象（読み取り回数の抑制）
+// 1回の実行の上限（利用量・実行時間・費用の歯止め）。超えた分は次回の実行に回す。
+const MAX_EXAMS = Math.max(1, Number(process.env.WORKER_MAX_EXAMS || 20));
+const DEADLINE_MS = Math.max(10, Number(process.env.WORKER_DEADLINE_SEC || 480)) * 1000; // Cloud Run のタスク上限（600秒）より短く
 
 const projectId = process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT || undefined;
 initializeApp(process.env.FIRESTORE_EMULATOR_HOST ? { projectId: projectId || 'demo-testcraft' } : { credential: applicationDefault(), projectId });
@@ -29,23 +32,35 @@ function log(event, detail) {
 
 export async function runOnce() {
   const now = Date.now();
+  const deadline = now + DEADLINE_MS;
   let exams;
   if (onlyExam) exams = [await repo.getExam(onlyExam)].filter(Boolean);
   else {
-    exams = (await backend.list('exams', [['status', 'in', ['published', 'closed']]]))
+    // 終了時刻で絞り込み、過去の試験をすべて読むことを避ける（複合インデックス：status + closesAt）
+    exams = (await backend.list('exams', [['status', 'in', ['published', 'closed']], ['closesAt', '>=', Timestamp.fromMillis(now - LOOKBACK_MS)], ['closesAt', '<=', Timestamp.fromMillis(now)]]))
       .filter((e) => e.closesAt && e.closesAt <= now && e.closesAt >= now - LOOKBACK_MS);
+    // 前回の確認が古い試験（未確認を最優先）から処理する。上限で次回に回した試験が後回しにされ続けないようにする。
+    const checked = await Promise.all(exams.map((e) => backend.get(`exams/${e.id}/locks/worker`).then((d) => d?.checkedAt || 0)));
+    exams = exams.map((e, i) => ({ e, c: checked[i] })).sort((a, b) => a.c - b.c || a.e.closesAt - b.e.closesAt).map((x) => x.e);
   }
   const summary = [];
-  for (const e of exams) {
+  let errors = 0, deferred = 0;
+  for (const [i, e] of exams.entries()) {
+    if (i >= MAX_EXAMS || Date.now() > deadline) { deferred = exams.length - i; break; }
     try {
       const r = await repo.gradeExam(e.id);
       summary.push({ exam: e.id, ...r });
+      if (!r.skipped) await backend.set(`exams/${e.id}/locks/worker`, { checkedAt: Date.now() });
     } catch (err) {
+      errors++;
       log('error', { exam: e.id, code: err.code || 'unknown' });
-      await repo.metric({ errors: 1 });
+      await repo.metric({ errors: 1 }).catch(() => {});
     }
   }
-  log('run', { exams: exams.length, results: summary, reads: backend.reads, writes: backend.writes });
+  log('run', { exams: exams.length, deferred, errors, results: summary, reads: backend.reads, writes: backend.writes });
+  // 失敗があれば終了コード 1（Cloud Run のジョブが失敗として記録し、設定した回数だけ再実行する）。
+  // 再実行しても安全：採点は入力の要約値が同じ答案を書き直さず、返却済みの結果は変更しない。
+  if (errors) process.exitCode = 1;
   return summary;
 }
 

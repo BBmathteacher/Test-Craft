@@ -1,0 +1,8 @@
+{
+  "name": "test-craft-grader",
+  "private": true,
+  "type": "module",
+  "description": "TEST CRAFT 採点ワーカー（Cloud Run ジョブ用の最小依存）",
+  "engines": { "node": ">=22" },
+  "dependencies": { "firebase-admin": "14.6.0" }
+}

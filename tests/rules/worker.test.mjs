@@ -1,7 +1,8 @@
 // 採点ワーカー（Admin SDK）をエミュレータで検証する（合成データのみ）
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import * as fs from 'firebase/firestore';
 import { buildTemplate, publicTemplate } from '../../app/core/answer-format.js';
@@ -47,4 +48,85 @@ test('終了した試験だけを採点し、未返却で保存。二重実行�
   assert.equal(by.s2.total, 0);
   assert.equal(by.s2.autoFinalized, true);
   assert.equal(by.s1.released, false, '返却は教員が行う');
+});
+
+const runAsync = (extra = {}) => promisify(execFile)('node', ['worker/grader.mjs', '--once'], { env: { ...process.env, GCLOUD_PROJECT: PROJECT, ...extra }, encoding: 'utf8' }).then((r) => r.stdout);
+async function seedClosed(ids) {
+  await env.clearFirestore();
+  const key = buildTemplate('5', { points: 10 });
+  const ts = (ms) => fs.Timestamp.fromMillis(ms);
+  const now = Date.now();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    for (const [n, id] of ids.entries()) {
+      await fs.setDoc(fs.doc(db, `exams/${id}`), { ownerUid: 't1', classId: 'c1', title: '合成', kind: 'main', mode: 'normal', status: 'closed', minutes: 10,
+        opensAt: ts(now - 7200000), closesAt: ts(now - 60000 * (n + 1)), questions: [{ id: 'q1', no: 1, points: 10, template: publicTemplate(key) }], contentDigest: 'd' });
+      await fs.setDoc(fs.doc(db, `exams/${id}/keys/main`), { keys: { q1: key } });
+      for (let k = 1; k <= 3; k++) await fs.setDoc(fs.doc(db, `exams/${id}/attempts/s${k}`), { uid: 's' + k, status: 'submitted', minutes: 10, startedAt: ts(now - 7000000), answers: { q1: { ア: k === 3 ? '4' : '5' } } });
+    }
+  });
+}
+const lastRun = (out) => JSON.parse(out.trim().split('\n').filter((l) => l.includes('"event":"run"')).pop());
+
+test('同時に2つのワーカーが動いても、同じ答案を二重に採点しない', async () => {
+  await seedClosed(['x']);
+  const [a, b] = await Promise.all([runAsync(), runAsync()]);
+  const ra = lastRun(a).results[0], rb = lastRun(b).results[0];
+  const graded = (ra.graded || 0) + (rb.graded || 0);
+  assert.equal(graded, 3, JSON.stringify([ra, rb]));
+  assert.ok([ra, rb].some((r) => r.skipped === 'locked' || r.graded === 0));
+});
+
+test('途中で止まっても安全に再実行できる（残った鍵の期限切れ・一部だけ書き込まれた結果）', async () => {
+  await seedClosed(['y']);
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    // 前回の実行が鍵を残したまま停止した（期限切れ）
+    await fs.setDoc(fs.doc(ctx.firestore(), 'exams/y/locks/grading'), { holder: 'grader-worker', run: 'run-dead', expiresAt: Date.now() - 1000 });
+  });
+  assert.equal(lastRun(await runAsync()).results[0].graded, 3);
+  // 一部の結果が失われた状態からの再実行 → 欠けた分だけ採点
+  await env.withSecurityRulesDisabled(async (ctx) => { await fs.deleteDoc(fs.doc(ctx.firestore(), 'exams/y/results/s2')); });
+  assert.equal(lastRun(await runAsync()).results[0].graded, 1);
+  // 他の実行が採点中（鍵が有効）なら待たずに終了し、失敗にしない
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await fs.setDoc(fs.doc(ctx.firestore(), 'exams/y/locks/grading'), { holder: 'teacher-x', run: 'run-live', expiresAt: Date.now() + 60000 });
+  });
+  const r = lastRun(await runAsync());
+  assert.equal(r.results[0].skipped, 'locked');
+  assert.equal(r.errors, 0);
+});
+
+test('返却済みの結果は再実行しても変更しない', async () => {
+  await seedClosed(['z']);
+  await runAsync();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await fs.updateDoc(fs.doc(ctx.firestore(), 'exams/z/results/s3'), { released: true, total: 7 });
+    await fs.deleteDoc(fs.doc(ctx.firestore(), 'exams/z/locks/grading')).catch(() => {});
+  });
+  await runAsync();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const d = (await fs.getDoc(fs.doc(ctx.firestore(), 'exams/z/results/s3'))).data();
+    assert.equal(d.total, 7);
+  });
+});
+
+test('1回の実行の上限を超えた試験は次回に回す（古い順に処理）', async () => {
+  await seedClosed(['a1', 'a2', 'a3']);
+  const r1 = lastRun(await runAsync({ WORKER_MAX_EXAMS: '2' }));
+  assert.equal(r1.results.length, 2);
+  assert.equal(r1.deferred, 1);
+  assert.deepEqual(r1.results.map((x) => x.exam), ['a3', 'a2'], '終了の早い順');
+  const r2 = lastRun(await runAsync({ WORKER_MAX_EXAMS: '2' }));
+  assert.equal(r2.results.find((x) => x.exam === 'a1').graded, 3);
+});
+
+test('終了から3日を過ぎた試験は読み取らない（読み取り回数の抑制）', async () => {
+  await seedClosed(['new1']);
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    for (let i = 0; i < 5; i++) await fs.setDoc(fs.doc(db, `exams/old${i}`), { status: 'closed', closesAt: fs.Timestamp.fromMillis(Date.now() - 10 * 86400000), questions: [] });
+  });
+  const r = lastRun(await runAsync());
+  assert.equal(r.exams, 1);
+  assert.ok(r.reads < 12, 'reads=' + r.reads);
 });

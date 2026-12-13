@@ -67,7 +67,7 @@ export async function grade(ctx, examId, openUid = null) {
       <div class="row" style="margin-top:10px"><button class="btn" id="grade">採点を実行</button>${exam.status === 'published' ? '<button class="btn ghost" id="close">受付終了</button>' : ''}
       <button class="btn ghost" id="relAll">採点済みを一括返却</button><button class="btn ghost" id="relSel">選択した生徒に返却</button><button class="btn ghost" id="csv">CSV</button>
       ${exam.kind === 'main' ? `<a class="btn ghost" href="#/t/retest/${esc(exam.id)}">再テスト管理</a>` : ''}</div>
-      <p class="small muted">採点は終了時刻の後に採点ワーカーが自動で行います。ここから手動でも実行できます（同時に実行されないよう保護しています）。結果は返却するまで生徒に見えません。要確認の答案は返却されません。</p></div>
+      <p class="small muted">現在は、この画面の「採点を実行」で採点します（暫定運用）。採点ワーカー（終了後の自動採点）は管理者が設定した場合のみ動きます。同時に実行されないよう保護しています。結果は返却するまで生徒に見えません。要確認の答案は返却されません。</p></div>
     <div class="card"><h3>問題別正答率</h3><div class="scroll"><table><tr><th>問題</th><th>満点の割合</th><th>得点率</th><th>人数</th></tr>
       ${sum.perQuestion.map((q, i) => `<tr><td>第${i + 1}問</td><td><div class="row"><div class="bar grow"><i style="width:${(q.fullRate || 0) * 100}%"></i></div>${pct(q.fullRate)}</div></td><td>${pct(q.scoreRate)}</td><td>${q.n}</td></tr>`).join('')}</table></div></div>
     <div class="card"><h3>受験者一覧</h3><div class="scroll"><table><tr><th><input type="checkbox" id="selall" aria-label="すべて選択"></th><th>生徒</th><th>状態</th><th>得点</th><th>確認事項</th>${exam.kind === 'main' ? '<th>再テスト対象</th>' : ''}<th></th></tr>
