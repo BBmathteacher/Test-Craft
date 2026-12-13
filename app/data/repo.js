@@ -132,7 +132,7 @@ export class Repo {
     const next = (attempt.saveCount || 0) + 1;
     await this.b.update(`exams/${examId}/attempts/${this.uid}`, { answers, flags, savedAt: SERVER_TIME, saveCount: next, status: 'submitted', submittedAt: SERVER_TIME, submission });
     attempt.saveCount = next; attempt.status = 'submitted';
-    await this.metric({ submissions: 1 }).catch(() => {});
+    // 提出数の集計は採点時に教員側でまとめて行う（生徒の書き込みを1件の集計文書に集中させない）
   }
   // 本番環境モード：通信復帰後に一度だけ提出（重複は Rules と文書IDで防止）
   async uploadSecureAttempt(exam, submission) {
@@ -171,7 +171,7 @@ export class Repo {
       }
       if (ops.length) await this.b.batch(ops);
       await this.audit('grade', 'exams/' + examId, { graded, skipped, review, grader: GRADER_VERSION });
-      await this.metric({ gradings: graded });
+      await this.metric({ gradings: graded, submissions: graded });
       return { graded, skipped, review };
     } finally {
       await this.b.release(lockPath, holder);

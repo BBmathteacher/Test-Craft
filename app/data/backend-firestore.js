@@ -85,7 +85,7 @@ export class FirestoreBackend {
       return await this.fs.runTransaction(this.db, async (tx) => {
         const cur = await tx.get(this.ref(path));
         const d = cur.exists() ? this.fromStore(cur.data()) : null;
-        if (d && d.expiresAt > Date.now() && d.holder !== holder.uid) return false;
+        if (d && d.expiresAt > Date.now() && (d.holder !== holder.uid || d.run !== holder.run)) return false; // 同じ教員の別端末・別タブも締め出す
         tx.set(this.ref(path), this.toStore({ holder: holder.uid, run: holder.run, expiresAt: Date.now() + ttlMs }));
         return true;
       });
@@ -95,7 +95,14 @@ export class FirestoreBackend {
     }
   }
   async release(path, holder) {
-    try { await this.fs.updateDoc(this.ref(path), this.toStore({ holder: holder.uid, expiresAt: Date.now() - 1 })); } catch { /* 期限切れで自然に解放 */ }
+    // 自分の実行（run）が持っているロックだけを解放する
+    try {
+      await this.fs.runTransaction(this.db, async (tx) => {
+        const cur = await tx.get(this.ref(path));
+        const d = cur.exists() ? this.fromStore(cur.data()) : null;
+        if (d && d.holder === holder.uid && d.run === holder.run) tx.update(this.ref(path), this.toStore({ holder: holder.uid, expiresAt: Date.now() - 1 }));
+      });
+    } catch { /* 期限切れで自然に解放 */ }
   }
   async increment(path, fields) {
     const data = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, this.fs.increment(v)]));

@@ -23,13 +23,19 @@ export class LocalBackend {
     };
     return walk(data);
   }
+  // 端末が通信なし（機内モード）のときは、サーバーへの書き込みと同じく失敗させる（本番環境モードの確認用）
+  offlineGuard() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw Object.assign(new Error('通信がありません'), { code: 'unavailable' });
+  }
   async get(path) { return (await this.kv.get('doc:' + path)) ?? null; }
-  async set(path, data) { await this.kv.set('doc:' + path, this.resolve(data)); }
+  async set(path, data) { this.offlineGuard(); await this.kv.set('doc:' + path, this.resolve(data)); }
   async create(path, data) {
+    this.offlineGuard();
     if (await this.get(path)) throw Object.assign(new Error('既に存在します'), { code: 'already-exists' });
     await this.set(path, data);
   }
   async update(path, patch) {
+    this.offlineGuard();
     const cur = await this.get(path);
     if (!cur) throw Object.assign(new Error('見つかりません'), { code: 'not-found' });
     await this.kv.set('doc:' + path, { ...cur, ...this.resolve(patch) });
@@ -49,13 +55,13 @@ export class LocalBackend {
   // 期限付きロック（Firestore ではトランザクション）
   async acquire(path, holder, ttlMs) {
     const cur = await this.get(path);
-    if (cur && cur.expiresAt > this.now() && cur.holder !== holder.uid) return false;
+    if (cur && cur.expiresAt > this.now() && (cur.holder !== holder.uid || cur.run !== holder.run)) return false;
     await this.set(path, { holder: holder.uid, run: holder.run, expiresAt: this.now() + ttlMs });
     return true;
   }
   async release(path, holder) {
     const cur = await this.get(path);
-    if (cur && cur.holder === holder.uid) await this.set(path, { ...cur, expiresAt: 0 });
+    if (cur && cur.holder === holder.uid && cur.run === holder.run) await this.set(path, { ...cur, expiresAt: 0 });
   }
   async increment(path, fields) {
     const cur = (await this.get(path)) || {};

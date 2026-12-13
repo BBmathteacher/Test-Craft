@@ -316,7 +316,7 @@ async function secureExam(ctx, e, key, sess) {
     const s = S.createSession({ examId: pkg.examId, attemptId: randomId('a', 8), mode: 'secure', durationMs: payload.minutes * 60000, questionIds: payload.questions.map((q) => q.id) });
     s.title = payload.title; s.questions = payload.questions; s.unlock = pkg.package.unlock; s.startedOnline = navigator.onLine;
     S.start(s, clock());
-    if (navigator.onLine) S.report(s, clock(), 'online', { atStart: true });
+    if (navigator.onLine) S.report(s, clock(), 'online-at-start'); // 記録のみ（開始直後に停止させない）
     removeEventListener('online', netUpdate); removeEventListener('offline', netUpdate);
     await saveSess(key, s);
     document.documentElement.requestFullscreen?.().catch(() => {});

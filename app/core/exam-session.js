@@ -10,13 +10,14 @@ export const CLOCK_JUMP_MS = 5000;
 // 本番環境モードで受験を停止する出来事（通常モードでは記録のみ）
 export const LOCK_TRIGGERS = new Set(['hidden', 'pagehide', 'online', 'reload', 'clock-jump']);
 // 記録のみの出来事
-export const RECORD_ONLY = new Set(['visible', 'blur', 'focus', 'offline', 'resize', 'fullscreen-exit', 'copy', 'paste', 'contextmenu']);
+export const RECORD_ONLY = new Set(['visible', 'blur', 'focus', 'offline', 'resize', 'fullscreen-exit', 'copy', 'paste', 'contextmenu', 'online-at-start']);
 
 export const EVENT_LABELS = {
   start: '受験開始', answer: '解答', flag: '見直し', hidden: '画面から離れた', visible: '画面に戻った', pagehide: 'アプリを閉じた',
   online: '通信が復帰した', offline: '通信が切れた', reload: '再読み込み・再起動', 'clock-jump': '端末時刻の変更', blur: 'フォーカスを失った',
   focus: 'フォーカスを得た', resize: '画面サイズ変更', 'fullscreen-exit': '全画面を終了', lock: '受験停止', unlock: '教員が解除',
   'unlock-fail': '解除コード誤り', finalize: '解答確定', submit: '提出完了', copy: 'コピー操作', paste: '貼り付け操作', contextmenu: '長押しメニュー',
+  'online-at-start': '通信がある状態で開始',
 };
 
 function pushEvent(state, clock, type, detail) {
@@ -202,6 +203,7 @@ export function reviewNotes(state) {
   for (const l of state.locks) notes.push({ severity: 'info', text: `${EVENT_LABELS[l.reason] || l.reason}で停止（${l.unlockedAt ? '教員が解除' : '解除されないまま確定'}）` });
   const jumps = state.events.filter((e) => e.type === 'clock-jump').length;
   if (jumps) notes.push({ severity: 'review', text: `端末時刻の変更を ${jumps} 回検知` });
+  if (state.events.some((e) => e.type === 'online-at-start')) notes.push({ severity: 'info', text: '通信がある状態で開始（機内モード未設定の可能性）' });
   const reloads = state.events.filter((e) => e.type === 'reload').length;
   if (reloads) notes.push({ severity: 'info', text: `再読み込み・再起動 ${reloads} 回` });
   return notes;

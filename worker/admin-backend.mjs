@@ -54,12 +54,19 @@ export class AdminBackend {
       const ref = this.db.doc(path);
       const cur = await tx.get(ref);
       const d = cur.exists ? this.fromStore(cur.data()) : null;
-      if (d && d.expiresAt > Date.now() && d.holder !== holder.uid) return false;
+      if (d && d.expiresAt > Date.now() && (d.holder !== holder.uid || d.run !== holder.run)) return false; // 同じ教員の別端末・別タブも締め出す
       tx.set(ref, this.toStore({ holder: holder.uid, run: holder.run, expiresAt: Date.now() + ttlMs }));
       return true;
     });
   }
-  async release(path, holder) { await this.db.doc(path).update({ expiresAt: this.admin.Timestamp.fromMillis(Date.now() - 1), holder: holder.uid }).catch(() => {}); }
+  async release(path, holder) {
+    const ref = this.db.doc(path);
+    await this.db.runTransaction(async (tx) => {
+      const cur = await tx.get(ref);
+      const d = cur.exists ? cur.data() : null;
+      if (d && d.holder === holder.uid && d.run === holder.run) tx.update(ref, { expiresAt: this.admin.Timestamp.fromMillis(Date.now() - 1) });
+    }).catch(() => {});
+  }
   async increment(path, fields) {
     const data = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, this.admin.FieldValue.increment(v)]));
     await this.db.doc(path).set({ ...data, updatedAt: this.admin.FieldValue.serverTimestamp() }, { merge: true });

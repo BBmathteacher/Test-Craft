@@ -4,6 +4,6 @@ firebase-debug*.log
 firestore-debug.log
 ui-debug.log
 .firebase/
-tests/e2e/screens/
 service-account*.json
 tests/e2e/screens/
+tests/load/out/
