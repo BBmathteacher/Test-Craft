@@ -71,6 +71,11 @@ try {
     assert.match(await tA.page.textContent('#modeBadge'), /エミュレータ/);
     await register(tA, 'teacher', '合成教員A');
     await tA.page.waitForSelector('text=管理者の承認待ち');
+    // 承認待ちの教員が教員画面の URL を直接開いても、教員の画面は出ない
+    await tA.page.evaluate(() => { location.hash = '#/t/create'; });
+    await tA.page.waitForSelector('text=管理者の承認待ち');
+    assert.equal(await tA.page.locator('#title').count(), 0, 'テスト作成の画面は出ない');
+    await tA.page.evaluate(() => { location.hash = '#/'; });
     const r = await tA.call((c) => c.repo.createClass('不正なクラス'));
     assert.equal(r.ok, false, '未承認の教員はクラスを作れない');
   });

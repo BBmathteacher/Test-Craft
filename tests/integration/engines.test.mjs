@@ -2,7 +2,7 @@
 // 印刷された数学の問題を想定した合成画像（tests/integration/fixtures/page.png）を使う。
 // 画像解析 → 照合・修正 → 模範解答・独立検算・類題（再テスト用・予備）→ 共通テスト型解答欄 → 承認・配信
 // 必要なもの：SPECTRA_DIR・QUANTUM_DIR（各リポジトリの作業コピー）、tesseract（jpn）、playwright。
-// 実行：SPECTRA_DIR=../bb-spectra QUANTUM_DIR=../bb-quantum node tests/integration/engines.test.mjs
+// 実行：SPECTRA_DIR=<解析エンジンの作業コピー> QUANTUM_DIR=<検証エンジンの作業コピー> node tests/integration/engines.test.mjs
 // トークン・パスワードはこのテストのためだけの合成値（実環境の値ではない）。
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
