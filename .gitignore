@@ -1,0 +1,10 @@
+node_modules/
+*.log
+firebase-debug*.log
+firestore-debug.log
+ui-debug.log
+.firebase/
+service-account*.json
+tests/e2e/screens/
+tests/load/out/
+tests/integration/out/

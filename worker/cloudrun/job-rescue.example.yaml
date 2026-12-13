@@ -1,0 +1,40 @@
+# 救済処理（終了から3日を超えて未採点の試験）のジョブ設定例。1日1回（例：平日 19:10）だけ起動する。
+# 通常のジョブと同じイメージ・同じサービスアカウントを使い、引数だけを --rescue にする。
+#   適用（管理者の承認後）：gcloud run jobs replace worker/cloudrun/job-rescue.example.yaml --region asia-northeast1
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: testcraft-grader-rescue
+  labels:
+    app: test-craft
+  annotations:
+    run.googleapis.com/launch-stage: GA
+spec:
+  template:
+    metadata:
+      annotations:
+        run.googleapis.com/execution-environment: gen2
+    spec:
+      parallelism: 1
+      taskCount: 1
+      template:
+        spec:
+          maxRetries: 1
+          timeoutSeconds: 600
+          serviceAccountName: testcraft-grader@<PROJECT_ID>.iam.gserviceaccount.com
+          containers:
+            - image: asia-northeast1-docker.pkg.dev/<PROJECT_ID>/testcraft/grader:<TAG>
+              args: ["--rescue"]
+              env:
+                - name: GCLOUD_PROJECT
+                  value: <PROJECT_ID>
+                - name: WORKER_MAX_EXAMS
+                  value: "20"
+                - name: WORKER_DEADLINE_SEC
+                  value: "480"
+                - name: WORKER_RESCUE_DAYS
+                  value: "30"
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 512Mi

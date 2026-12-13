@@ -1,0 +1,39 @@
+# Cloud Run ジョブ（採点ワーカー）の設定例。管理者の承認後に、TEST CRAFT 専用プロジェクトで使う。
+# 値の <...> は管理者が決める。この例をそのまま適用しても課金・公開は発生しないが、
+# 実行（スケジューラの作成）には承認が必要。
+#   適用：gcloud run jobs replace worker/cloudrun/job.example.yaml --region asia-northeast1
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: testcraft-grader
+  labels:
+    app: test-craft
+  annotations:
+    run.googleapis.com/launch-stage: GA
+spec:
+  template:
+    metadata:
+      annotations:
+        run.googleapis.com/execution-environment: gen2
+    spec:
+      parallelism: 1          # 同時に1つだけ（重複採点の防止はアプリ側のロックでも行う）
+      taskCount: 1
+      template:
+        spec:
+          maxRetries: 1       # 失敗時の再実行は1回まで（再実行しても結果は変わらない）
+          timeoutSeconds: 600 # 1回の最大実行時間。ワーカーは 480 秒で新しい試験の処理を止める
+          serviceAccountName: testcraft-grader@<PROJECT_ID>.iam.gserviceaccount.com  # 鍵は作らない
+          containers:
+            - image: asia-northeast1-docker.pkg.dev/<PROJECT_ID>/testcraft/grader:<TAG>
+              args: ["--once"]
+              env:
+                - name: GCLOUD_PROJECT
+                  value: <PROJECT_ID>
+                - name: WORKER_MAX_EXAMS
+                  value: "20"
+                - name: WORKER_DEADLINE_SEC
+                  value: "480"
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 512Mi

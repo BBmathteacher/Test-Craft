@@ -1,0 +1,14 @@
+# 採点ワーカーのイメージに不要・入れてはいけないもの
+.git
+node_modules
+worker/node_modules
+tests
+legacy
+docs
+assets
+*.log
+.firebaserc*
+.env*
+*.json.key
+*-key.json
+service-account*.json

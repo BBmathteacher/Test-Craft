@@ -1,0 +1,251 @@
+rules_version = '2';
+// TEST CRAFT 専用 Firebase プロジェクト用 Firestore Rules（Ver.1.0 候補）
+// 方針：Google 認証・教員承認制・管理者／教員／生徒の権限分離。
+// 模範解答（examKeys）は教員のみ。生徒は自分の答案だけを書き、得点（results）は書けない。
+// 配信後の問題・配点・採点基準は変更できない。緊急遮断は firestore.lockdown.rules を反映する。
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function google() { return signedIn() && request.auth.token.firebase.sign_in_provider == 'google.com'; }
+    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(uid())); }
+    function me() { return get(/databases/$(database)/documents/users/$(uid())).data; }
+    function isTeacher() {
+      return google() && exists(/databases/$(database)/documents/users/$(uid()))
+        && me().role == 'teacher' && me().status == 'approved';
+    }
+    function data() { return request.resource.data; }
+    function onlyKeys(keys) { return data().keys().hasOnly(keys); }
+    function changed() { return data().diff(resource.data).affectedKeys(); }
+    function str(v, max) { return v is string && v.size() <= max; }
+
+    // 管理者（コンソールからのみ作成）
+    match /admins/{id} {
+      allow read: if signedIn() && id == uid();
+      allow write: if false;
+    }
+
+    // 利用者：本人が申請（pending）、教員の承認は管理者
+    match /users/{id} {
+      allow get: if signedIn() && (id == uid() || isAdmin());
+      allow list: if isAdmin();
+      allow create: if google() && id == uid()
+        && onlyKeys(['role', 'status', 'displayName', 'createdAt'])
+        && data().role in ['teacher', 'student'] && data().status == 'pending'
+        && str(data().displayName, 80) && data().createdAt == request.time;
+      // 本人は表示名のみ変更可。役割・状態の変更は管理者のみ
+      allow update: if (signedIn() && id == uid() && changed().hasOnly(['displayName', 'classes']) && str(data().displayName, 80)
+          && (!('classes' in data()) || (data().classes is list && data().classes.size() <= 20)))
+        || (isAdmin() && changed().hasOnly(['status', 'role', 'approvedAt', 'approvedBy'])
+            && data().status in ['pending', 'approved', 'suspended'] && data().role in ['teacher', 'student']);
+      allow delete: if false;
+    }
+
+    // クラス：担当教員が作成。参加コードで生徒が参加申請し、教員が承認
+    function classDoc(classId) { return get(/databases/$(database)/documents/classes/$(classId)).data; }
+    function ownsClass(classId) { return isTeacher() && classDoc(classId).ownerUid == uid(); }
+    function memberOf(classId) {
+      return signedIn() && get(/databases/$(database)/documents/classes/$(classId)/members/$(uid())).data.status == 'approved';
+    }
+    match /classes/{classId} {
+      allow get: if isAdmin() || (isTeacher() && resource.data.ownerUid == uid());
+      allow list: if isTeacher() && resource.data.ownerUid == uid();
+      allow create: if isTeacher() && data().ownerUid == uid()
+        && onlyKeys(['ownerUid', 'name', 'joinCode', 'createdAt']) && str(data().name, 60)
+        && data().joinCode is string && data().joinCode.matches('^[A-Z0-9]{8}$') && data().createdAt == request.time;
+      allow update: if isTeacher() && resource.data.ownerUid == uid() && changed().hasOnly(['name', 'joinCode']);
+      allow delete: if false;
+
+      // 生徒向けの試験一覧（題名・時刻のみ。正答・対象者は含まない）
+      match /feed/{examId} {
+        allow read: if memberOf(classId) || ownsClass(classId);
+        allow create, update: if ownsClass(classId) && exam(examId).ownerUid == uid()
+          && onlyKeys(['title', 'kind', 'mode', 'minutes', 'opensAt', 'closesAt', 'status', 'updatedAt']);
+        allow delete: if ownsClass(classId);
+      }
+
+      match /members/{memberId} {
+        allow get: if (signedIn() && memberId == uid()) || ownsClass(classId) || isAdmin();
+        allow list: if ownsClass(classId) || isAdmin();
+        allow create: if google() && memberId == uid()
+          && onlyKeys(['status', 'displayName', 'joinCode', 'joinedAt'])
+          && data().status == 'pending' && str(data().displayName, 80) && data().joinedAt == request.time
+          && data().joinCode == classDoc(classId).joinCode;
+        allow update: if ownsClass(classId) && changed().hasOnly(['status', 'label'])
+          && data().status in ['pending', 'approved', 'removed'] && (!('label' in data()) || str(data().label, 40));
+        allow delete: if false;
+      }
+    }
+
+    // 作問中のデータ（問題・解析結果・画像）：作成した教員のみ
+    match /workspaces/{wid} {
+      allow read: if isTeacher() && resource.data.ownerUid == uid();
+      allow create: if isTeacher() && data().ownerUid == uid();
+      allow update: if isTeacher() && resource.data.ownerUid == uid() && data().ownerUid == uid();
+      allow delete: if isTeacher() && resource.data.ownerUid == uid();
+      match /images/{sha} {
+        function ws() { return get(/databases/$(database)/documents/workspaces/$(wid)).data; }
+        allow read: if isTeacher() && ws().ownerUid == uid();
+        // 画像は圧縮済み・900KB以内・ハッシュ名で重複保存を防ぐ。上書き不可
+        allow create: if isTeacher() && ws().ownerUid == uid() && sha.matches('^[0-9a-f]{64}$')
+          && onlyKeys(['data', 'type', 'w', 'h', 'bytes', 'createdAt']) && data().data is string && data().data.size() < 900000
+          && data().type in ['image/webp', 'image/jpeg', 'image/png'];
+        allow update: if false;
+        allow delete: if isTeacher() && ws().ownerUid == uid();
+      }
+    }
+
+    // 配信用の試験（正答を含まない）
+    function exam(examId) { return get(/databases/$(database)/documents/exams/$(examId)).data; }
+    function ownsExam(examId) { return isTeacher() && exam(examId).ownerUid == uid(); }
+    // 再テストの対象者は exams/{id}/targets/{uid} に置き、他の生徒に名簿を見せない
+    function targeted(examId, e) { return e.kind != 'retest' || exists(/databases/$(database)/documents/exams/$(examId)/targets/$(uid())); }
+    function studentMayRead(examId, e) {
+      return e.status in ['published', 'closed'] && memberOf(e.classId) && targeted(examId, e)
+        && (e.mode == 'secure' ? request.time >= e.packageOpenAt : request.time >= e.opensAt);
+    }
+    function validPublished(d) {
+      return d.minutes is int && d.minutes >= 1 && d.minutes <= 180 && d.mode in ['normal', 'secure']
+        && d.kind in ['main', 'retest'] && d.opensAt is timestamp && d.closesAt is timestamp && d.closesAt > d.opensAt
+        && d.questions is list && d.questions.size() >= 1 && d.questions.size() <= 50 && d.contentDigest is string
+        && (d.mode == 'normal' || (d.packageOpenAt is timestamp && d.uploadUntil is timestamp && d.package is map))
+        && (!('keyReleaseAt' in d) || (d.mode == 'secure' && d.keyReleaseAt is timestamp && d.keyReleaseAt <= d.closesAt));
+    }
+    match /exams/{examId} {
+      allow get: if isAdmin() || (isTeacher() && resource.data.ownerUid == uid()) || (signedIn() && studentMayRead(examId, resource.data));
+      // 一覧は教員のみ（生徒は classes/{id}/feed を読む）
+      allow list: if isTeacher() && resource.data.ownerUid == uid();
+      allow create: if isTeacher() && data().ownerUid == uid() && data().status == 'draft' && ownsClass(data().classId);
+      // 下書き中は自由に更新。配信後は状態・終了時刻・返却情報だけ
+      allow update: if isTeacher() && resource.data.ownerUid == uid() && data().ownerUid == uid()
+        && (
+          (resource.data.status == 'draft' && data().classId == resource.data.classId
+            && (data().status == 'draft' || (data().status == 'published' && validPublished(data()))))
+          || (resource.data.status == 'published' && changed().hasOnly(['status', 'closesAt', 'updatedAt'])
+              && data().status in ['published', 'closed'])
+          || (resource.data.status == 'closed' && changed().hasOnly(['updatedAt', 'releasedCount']))
+        );
+      allow delete: if isTeacher() && resource.data.ownerUid == uid() && resource.data.status == 'draft';
+
+      match /targets/{studentId} {
+        allow get: if ownsExam(examId) || (signedIn() && studentId == uid());
+        allow list: if ownsExam(examId);
+        allow create: if ownsExam(examId) && exam(examId).status == 'draft';
+        allow update, delete: if false;
+      }
+
+      // 本番環境モードの鍵片：開始時刻（keyReleaseAt）以降、受付終了（closesAt）まで、受験できる生徒だけが読める。
+      // 受付終了・テストの終了（closed）で失効（生徒は読めない）。配信後は変更不可
+      match /release/{name} {
+        allow get: if ownsExam(examId) || (signedIn() && studentMayRead(examId, exam(examId))
+          && exam(examId).status == 'published'
+          && exam(examId).keyReleaseAt is timestamp && request.time >= exam(examId).keyReleaseAt
+          && request.time <= exam(examId).closesAt);
+        allow list: if ownsExam(examId);
+        allow create: if ownsExam(examId) && exam(examId).status == 'draft' && name == 'key'
+          && data().keys().hasOnly(['share']) && data().share is string && data().share.matches('^[0-9a-f]{32}$');
+        allow update, delete: if false;
+      }
+
+      // 図表の原画像（配信後は変更不可）
+      match /assets/{sha} {
+        allow get: if isAdmin() || ownsExam(examId) || (signedIn() && studentMayRead(examId, exam(examId)));
+        allow list: if ownsExam(examId);
+        allow create: if ownsExam(examId) && exam(examId).status == 'draft' && sha.matches('^[0-9a-f]{64}$')
+          && data().data is string && data().data.size() < 900000;
+        allow update, delete: if false;
+      }
+
+      // 答案：生徒本人のみ。文書ID = uid で重複提出を防ぐ。得点は書けない
+      match /attempts/{studentId} {
+        function e() { return exam(examId); }
+        function answerKeys() { return ['uid', 'status', 'mode', 'minutes', 'startedAt', 'answers', 'flags', 'savedAt', 'saveCount',
+          'submittedAt', 'submission', 'clientFinalizedAt']; }
+        allow get: if (signedIn() && studentId == uid()) || ownsExam(examId) || isAdmin();
+        allow list: if ownsExam(examId) || isAdmin();
+        // 通常モード：開始時に作成。締切はサーバー時刻 + 制限時間
+        allow create: if signedIn() && studentId == uid() && studentMayRead(examId, e()) && e().status == 'published'
+          && onlyKeys(answerKeys()) && data().uid == uid() && data().mode == e().mode
+          && (
+            (e().mode == 'normal' && data().status == 'in_progress' && data().startedAt == request.time
+              && data().minutes == e().minutes
+              && request.time <= e().closesAt && data().saveCount == 0)
+            // 本番環境モード：端末で確定した答案を、通信復帰後に一度だけ提出
+            || (e().mode == 'secure' && data().status == 'submitted' && data().submittedAt == request.time
+              && request.time <= e().uploadUntil && data().submission is map)
+          );
+        // 受験中の自動保存と提出。締切後・提出後は変更不可
+        allow update: if signedIn() && studentId == uid() && resource.data.status == 'in_progress'
+          && changed().hasOnly(['answers', 'flags', 'savedAt', 'saveCount', 'status', 'submittedAt', 'submission', 'clientFinalizedAt'])
+          && data().savedAt == request.time && data().saveCount == resource.data.saveCount + 1 && data().saveCount <= 400
+          && data().status in ['in_progress', 'submitted']
+          && (data().status == 'submitted' ? data().submittedAt == request.time : !('submittedAt' in data()) || data().submittedAt == null)
+          // 締切 = 開始時刻（サーバー）+ 制限時間 + 通信の猶予30秒
+          && request.time <= resource.data.startedAt + duration.value(resource.data.minutes * 60 + 30, 's');
+        allow delete: if false;
+      }
+
+      // 正答（教員のみ）。配信後は固定
+      match /keys/{doc} {
+        allow read: if ownsExam(examId) || isAdmin();
+        allow create: if ownsExam(examId) && exam(examId).status == 'draft';
+        allow update: if ownsExam(examId) && exam(examId).status == 'draft';
+        allow delete: if false;
+      }
+
+      // 採点結果：教員（または Admin SDK の採点ワーカー）のみ書ける。生徒は返却後に自分の分だけ読める
+      match /results/{studentId} {
+        allow get: if ownsExam(examId) || isAdmin() || (signedIn() && studentId == uid() && resource.data.released == true);
+        allow list: if ownsExam(examId) || isAdmin();
+        allow create: if ownsExam(examId) && data().uid == studentId && data().released == false;
+        allow update: if ownsExam(examId) && data().uid == studentId;
+        allow delete: if false;
+        // 得点修正の履歴（追記のみ）
+        match /edits/{editId} {
+          allow read: if ownsExam(examId) || isAdmin();
+          allow create: if ownsExam(examId) && data().by == uid() && data().at == request.time
+            && str(data().reason, 200) && data().questionId is string;
+          allow update, delete: if false;
+        }
+      }
+
+      // 採点の重複実行防止（期限付きのロック）
+      match /locks/{name} {
+        allow read: if ownsExam(examId);
+        allow create: if ownsExam(examId) && data().holder == uid() && data().expiresAt > request.time;
+        allow update: if ownsExam(examId) && (resource.data.expiresAt < request.time || resource.data.holder == uid())
+          && data().holder == uid();
+        allow delete: if false;
+      }
+    }
+
+    // 生徒ごとのお知らせ（再テストの案内など）。本人と担当教員のみ
+    match /users/{id}/inbox/{examId} {
+      allow read: if signedIn() && id == uid();
+      allow create: if ownsExam(examId) && onlyKeys(['title', 'classId', 'kind', 'at']) && data().at == request.time;
+      allow delete: if signedIn() && id == uid();
+      allow update: if false;
+    }
+
+    // 操作履歴（追記のみ）
+    match /auditLogs/{id} {
+      allow read: if isAdmin();
+      allow create: if (isTeacher() || isAdmin()) && data().actor == uid() && data().at == request.time
+        && onlyKeys(['actor', 'action', 'target', 'detail', 'at']) && str(data().action, 60) && str(data().target, 120);
+      allow update, delete: if false;
+    }
+
+    // Dev Core 用の集計（個人情報を含まない件数のみ）
+    match /metrics/{day} {
+      allow read: if isAdmin() || isTeacher();
+      allow create, update: if isTeacher() && data().keys().hasOnly(['analyses', 'modelAnswers', 'verifyPass', 'verifyFail', 'verifyUnsupported',
+        'exams', 'submissions', 'gradings', 'errors', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
