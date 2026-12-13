@@ -4,6 +4,9 @@ import * as create from './teacher-create.js';
 import * as manage from './teacher-manage.js';
 
 export async function route(ctx, path) {
+  // 二重の確認：サーバーで確定した「承認済みの教員」以外には教員の画面を出さない（main.js でも判定済み）
+  const p = ctx.profile;
+  if (!p || p.offline || p.role !== 'teacher' || p.status !== 'approved') throw new Error('教員の画面は承認済みの教員だけが使えます');
   const [, area, a, b] = path.split('/');
   if (area !== 't') return home(ctx);
   if (a === 'create') return create.open(ctx, b);

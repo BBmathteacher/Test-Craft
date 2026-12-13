@@ -10,6 +10,7 @@ const local = new KV('testcraft-offline');
 // 受験セッションは IndexedDB に保存し、同時に localStorage へ同期的に控えを書く
 // （IndexedDB の書き込みは非同期のため、再読み込み・強制終了の直前の入力を失わないようにする）。読み込み時は新しい方を使う
 function saveSess(key, sess) {
+  S.dropSecrets(sess); // 確定後は解除の検証値、提出後は問題を端末から消す
   sess.rev = (sess.rev || 0) + 1;
   try { localStorage.setItem('tc:' + key, JSON.stringify(sess)); } catch { /* 容量超過などは IndexedDB のみ */ }
   return local.set(key, sess);
@@ -23,6 +24,27 @@ async function loadSess(key) {
 }
 const BOOT = randomId('boot', 6); // ページ読み込みごとの識別子（再読み込みの検知）
 const clock = () => ({ wall: Date.now(), mono: performance.now(), boot: BOOT });
+
+// 通信がない状態での起動（権限の情報をサーバーで確認できない）：端末内に保存した本番環境モードの受験だけを扱う
+export async function routeOffline(ctx, path) {
+  const [, area, a, b] = path.split('/');
+  if (area === 's' && a === 'exam' && b) return exam(ctx, b);
+  return offlineHome(ctx);
+}
+
+async function offlineHome(ctx) {
+  const uid = ctx.repo.uid;
+  const rows = new Map();
+  for (const k of await local.keys(`pkg:${uid}:`)) { const p = await local.get(k); if (p) rows.set(p.examId, { title: p.title, st: p.share || p.package?.sealed?.keyRelease === 'none' ? '<span class="badge accent">開始できます</span>' : '<span class="badge">開始の鍵が未受取</span>', act: '開く' }); }
+  for (const k of await local.keys(`sess:${uid}:`)) {
+    const s = await loadSess(k);
+    if (!s || s.mode !== 'secure') continue;
+    const st = s.status === 'submitted' ? '<span class="badge ok">提出済み</span>' : s.status === 'finalized' ? '<span class="badge warn">確定済み・未提出</span>' : '<span class="badge info">受験中</span>';
+    rows.set(s.examId, { title: s.title || s.examId, st, act: s.status === 'submitted' ? '' : s.status === 'finalized' ? '確認' : '続ける' });
+  }
+  ctx.render(`<div class="notice"><b>通信がありません（オフライン）。</b>この端末に保存した本番環境モードのテストだけを表示しています。通信が戻ったら再読み込みしてください。</div>
+    <div class="card"><h2>この端末に保存したテスト</h2>${rows.size ? `<table>${[...rows].map(([id, r]) => `<tr><td><b>${esc(r.title)}</b></td><td>${r.st}</td><td class="row end">${r.act ? `<a class="btn small" href="#/s/exam/${esc(id)}">${r.act}</a>` : ''}</td></tr>`).join('')}</table>` : '<p class="muted">ありません。通常のテストは通信がある状態で受けてください。</p>'}</div>`);
+}
 
 export async function route(ctx, path) {
   const [, area, a, b] = path.split('/');
@@ -108,11 +130,15 @@ async function result(ctx, examId) {
 
 // ---------- 受験 ----------
 async function exam(ctx, examId) {
-  const e = await ctx.repo.getExam(examId);
   const key = `sess:${ctx.repo.uid}:${examId}`;
   let sess = await loadSess(key);
+  // 通信がないときは端末内の情報だけで開く（本番環境モードのみ）
+  const e = ctx.offline ? null : await ctx.repo.getExam(examId).catch((err) => { if (sess || /unavailable|offline/i.test(err.code || err.message)) return null; throw err; });
+  const pkgOnly = !e && !sess && (await local.get(key.replace('sess:', 'pkg:')));
+  if (pkgOnly) return secureExam(ctx, null, key, null);
   if (!e && !sess) return ctx.render('<div class="card"><p>このテストは開けません（開始前、または対象外です）。</p><a href="#/">戻る</a></div>');
   if ((e?.mode || sess?.mode) === 'secure') return secureExam(ctx, e, key, sess);
+  if (!e) return ctx.render('<div class="card"><h2>通信がありません</h2><p>このテストは通信がある状態で受けます。解答はこの端末にも保存されています。通信が戻ったら開き直してください。</p><a class="btn" href="#/">戻る</a></div>');
   const attempt = await ctx.repo.getAttempt(examId);
   if (attempt?.status === 'submitted') return ctx.render('<div class="card"><h2>提出済みです</h2><p>結果は先生が返却した後に「テスト結果・履歴」で確認できます。</p><a class="btn" href="#/">トップへ</a></div>');
   if (!attempt) {
@@ -285,7 +311,7 @@ async function secureExam(ctx, e, key, sess) {
   // 確定済み → 通信復帰後に提出
   if (sess && (sess.status === 'finalized' || sess.status === 'submitted')) return secureUpload(ctx, e, key, sess);
   if (sess && (sess.status === 'running' || sess.status === 'locked')) {
-    S.resume(sess, clock()); await saveSess(key, sess);
+    S.resume(sess, clock(), { offline: !!ctx.offline || !navigator.onLine, appVersion: ctx.cfg.version }); await saveSess(key, sess);
     return runSecure(ctx, key, sess);
   }
   const pkgKey = key.replace('sess:', 'pkg:');
@@ -337,6 +363,8 @@ async function secureExam(ctx, e, key, sess) {
     if (navigator.onLine) S.report(s, clock(), 'online-at-start'); // 記録のみ（開始直後に停止させない）
     removeEventListener('online', netUpdate); removeEventListener('offline', netUpdate);
     await saveSess(key, s);
+    // 開始後は暗号化された問題データと開始の鍵（鍵片）を端末に残さない（受験の続きは保存した受験データで行う）
+    await local.del(pkgKey);
     document.documentElement.requestFullscreen?.().catch(() => {});
     runSecure(ctx, key, s);
   };
@@ -354,6 +382,7 @@ async function secureUpload(ctx, e, key, sess, silent = false) {
     const sub = { ...S.submissionOf(sess), notes: S.reviewNotes(sess) };
     await ctx.repo.uploadSecureAttempt(exam, sub);
     S.markSubmitted(sess, clock(), null); await saveSess(key, sess);
+    await local.del(key.replace('sess:', 'pkg:'));
   };
   if (sess.status === 'submitted') {
     if (!silent) ctx.render('<div class="card center"><h2>提出済みです</h2><a class="btn" href="#/">トップへ</a></div>');

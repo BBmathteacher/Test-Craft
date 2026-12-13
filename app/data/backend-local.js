@@ -28,6 +28,7 @@ export class LocalBackend {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) throw Object.assign(new Error('通信がありません'), { code: 'unavailable' });
   }
   async get(path) { return (await this.kv.get('doc:' + path)) ?? null; }
+  async getServer(path) { this.offlineGuard(); return this.get(path); }
   async set(path, data) { this.offlineGuard(); await this.kv.set('doc:' + path, this.resolve(data)); }
   async create(path, data) {
     this.offlineGuard();

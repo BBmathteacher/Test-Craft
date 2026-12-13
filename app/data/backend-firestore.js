@@ -57,6 +57,21 @@ export class FirestoreBackend {
       throw e;
     }
   }
+  // 権限の判定用：端末内のキャッシュ（送信待ちの書き込みを含む）を使わず、サーバーの確定値だけを読む。
+  // 通信がない・応答がないときは code: 'unavailable' で失敗する（呼び出し側はオフライン扱いにする）
+  async getServer(path, timeoutMs = 8000) {
+    this.reads++;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw Object.assign(new Error('通信がありません'), { code: 'unavailable' });
+    let timer;
+    const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error('応答がありません'), { code: 'unavailable' })), timeoutMs); });
+    try {
+      const s = await Promise.race([this.fs.getDocFromServer(this.ref(path)), timeout]);
+      return s.exists() ? this.fromStore(s.data()) : null;
+    } catch (e) {
+      if (e.code === 'permission-denied') return null;
+      throw e;
+    } finally { clearTimeout(timer); }
+  }
   async set(path, data) { this.writes++; await this.fs.setDoc(this.ref(path), this.toStore(data)); }
   async create(path, data) {
     this.writes++;
@@ -136,7 +151,7 @@ export class FirestoreBackend {
     await this.sdk.au.signInWithPopup(this.sdk.auth, p);
   }
   async signOut() { await this.sdk.au.signOut(this.sdk.auth); }
-  async isAdmin() { return !!(this.user && (await this.get('admins/' + this.user.uid))); }
+  async isAdmin() { return !!(this.user && (await this.getServer('admins/' + this.user.uid))); }
 }
 
 // ブラウザ用：CDN から Firebase SDK を読み込む

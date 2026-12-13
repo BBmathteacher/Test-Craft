@@ -8,7 +8,7 @@ export const MODES = { NORMAL: 'normal', SECURE: 'secure' };
 export const CLOCK_JUMP_MS = 5000;
 
 // 本番環境モードで受験を停止する出来事（通常モードでは記録のみ）
-export const LOCK_TRIGGERS = new Set(['hidden', 'pagehide', 'online', 'reload', 'clock-jump']);
+export const LOCK_TRIGGERS = new Set(['hidden', 'pagehide', 'online', 'reload', 'offline-restart', 'clock-jump']);
 // 記録のみの出来事
 export const RECORD_ONLY = new Set(['visible', 'blur', 'focus', 'offline', 'resize', 'fullscreen-exit', 'copy', 'paste', 'contextmenu', 'online-at-start']);
 
@@ -17,7 +17,7 @@ export const EVENT_LABELS = {
   online: '通信が復帰した', offline: '通信が切れた', reload: '再読み込み・再起動', 'clock-jump': '端末時刻の変更', blur: 'フォーカスを失った',
   focus: 'フォーカスを得た', resize: '画面サイズ変更', 'fullscreen-exit': '全画面を終了', lock: '受験停止', unlock: '教員が解除',
   'unlock-fail': '解除コード誤り', finalize: '解答確定', submit: '提出完了', copy: 'コピー操作', paste: '貼り付け操作', contextmenu: '長押しメニュー',
-  'online-at-start': '通信がある状態で開始',
+  'online-at-start': '通信がある状態で開始', 'offline-restart': '通信のない状態でアプリを再起動',
 };
 
 function pushEvent(state, clock, type, detail) {
@@ -110,12 +110,20 @@ export function tick(state, clock) {
 }
 
 // 再読み込み・再起動後の再開。不在の時間は壁時計で計上し、本番環境モードでは停止する
-export function resume(state, clock) {
+// 再読み込み・アプリの再起動（Safari の終了を含む）からの再開。
+// 閉じていた間も時刻（端末時刻の差）は経過として数える（停止中なら停止時間）。
+// info.offline … 通信のない状態での再起動（本番環境モードでは停止し、教員の確認を必要とする）
+// 端末時刻が前回の保存より戻っていたら、時刻の変更として記録する（閉じていた間の時間は数えない）
+export function resume(state, clock, info = {}) {
   if (state.status !== 'running' && state.status !== 'locked') { state.boot = clock.boot; return state; }
-  const gap = Math.max(0, clock.wall - (state.lastWall ?? clock.wall));
+  const last = state.lastWall ?? clock.wall;
+  const gap = Math.max(0, clock.wall - last);
   if (state.status === 'running') state.activeMs += gap; else addLocked(state, gap);
   state.boot = clock.boot; state.lastWall = clock.wall; state.lastMono = clock.mono;
-  report(state, clock, 'reload', { gapMs: Math.round(gap) });
+  if (last - clock.wall > CLOCK_JUMP_MS) report(state, clock, 'clock-jump', { onRestart: true, wallDelta: Math.round(clock.wall - last) });
+  const detail = { gapMs: Math.round(gap) };
+  if (info.appVersion) detail.appVersion = String(info.appVersion).slice(0, 40);
+  report(state, clock, info.offline ? 'offline-restart' : 'reload', detail);
   checkTimeout(state, clock);
   return state;
 }
@@ -223,6 +231,29 @@ export function submissionOf(state) {
   };
 }
 
+// 解答の記録（answer の出来事）を順に適用した結果が、保存された答案と一致するか
+export function answersFromChain(state) {
+  const out = {};
+  for (const id of Object.keys(state.answers || {})) out[id] = {};
+  for (const e of state.events) {
+    if (e.type !== 'answer' || !e.detail) continue;
+    const a = (out[e.detail.q] ||= {});
+    if (e.detail.v === '') delete a[e.detail.c]; else a[e.detail.c] = e.detail.v;
+  }
+  return out;
+}
+export function answersMatchChain(state) { return stableJson(answersFromChain(state)) === stableJson(state.answers || {}); }
+
+// 端末に残す必要がなくなった情報を消す（保存のたびに呼ぶ）
+//  確定後：解除コードの検証値（総当たりの材料になるため）
+//  提出後：問題（復号済みの本文・図）
+export function dropSecrets(state) {
+  if (!state || state.mode !== MODES.SECURE) return state;
+  if (state.status === 'finalized' || state.status === 'submitted') delete state.unlock;
+  if (state.status === 'submitted') delete state.questions;
+  return state;
+}
+
 // 教員向けの注意事項（自動で減点しない。確認の材料として表示）
 export function reviewNotes(state) {
   const notes = [];
@@ -234,5 +265,8 @@ export function reviewNotes(state) {
   if (state.events.some((e) => e.type === 'online-at-start')) notes.push({ severity: 'info', text: '通信がある状態で開始（機内モード未設定の可能性）' });
   const reloads = state.events.filter((e) => e.type === 'reload').length;
   if (reloads) notes.push({ severity: 'info', text: `再読み込み・再起動 ${reloads} 回` });
+  const offlineRestarts = state.events.filter((e) => e.type === 'offline-restart').length;
+  if (offlineRestarts) notes.push({ severity: 'review', text: `通信のない状態での再起動 ${offlineRestarts} 回（教員の解除で再開）` });
+  if (state.mode === MODES.SECURE && !answersMatchChain(state)) notes.push({ severity: 'review', text: '答案が解答の記録と一致しません（端末内データの変更の可能性）' });
   return notes;
 }

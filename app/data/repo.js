@@ -17,7 +17,9 @@ export class Repo {
   async profile() {
     const u = this.b.currentUser();
     if (!u) return null;
-    const doc = await this.b.get('users/' + u.uid);
+    // 権限の判定はサーバーで確定した値だけで行う（送信待ちの書き込みや古いキャッシュを使わない）。
+    // 通信がなければ code: 'unavailable' で失敗する → 画面はオフライン用（端末内の受験だけ）になる
+    const doc = await (this.b.getServer ? this.b.getServer('users/' + u.uid) : this.b.get('users/' + u.uid));
     return { uid: u.uid, displayName: doc?.displayName || u.displayName || '', role: doc?.role || null, status: doc?.status || null, classes: doc?.classes || [], isAdmin: await this.b.isAdmin() };
   }
   async requestRole(role, displayName) {
