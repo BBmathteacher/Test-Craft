@@ -287,7 +287,8 @@ function step4(el) {
 }
 function compareHtml(p, i) {
   return `<div class="qhead"><b>問${i + 1}</b>${p.analysis ? statusBadge(p.analysis.status) : ''}${qBadge(p)}</div>
-    <div class="compare"><div><img src="${S.images.get(p.imageSha) || ''}" alt="原画像 問${i + 1}">${p.analysis?.unreadable?.length ? `<p class="notice">判読不能：${p.analysis.unreadable.map(esc).join('、')}</p>` : ''}</div>
+    <div class="compare"><div><img src="${S.images.get(p.imageSha) || ''}" alt="原画像 問${i + 1}">${p.analysis?.unreadable?.length ? `<p class="notice">判読不能：${p.analysis.unreadable.map(esc).join('、')}</p>` : ''}${p.analysis?.note ? `<p class="small muted">${esc(p.analysis.note)}</p>` : ''}
+      ${p.analysis?.status === 'review' ? `<label class="inline"><input type="checkbox" data-c="checked" ${p.analysis.teacherChecked ? 'checked' : ''}> 原画像と照合し、問題文・数式を確認した</label>` : ''}</div>
     <div><label>問題文<textarea data-f="text">${esc(p.text)}</textarea></label>
     <label>数式<input data-f="math" value="${esc(p.math)}" autocomplete="off" spellcheck="false"></label>
     <div class="small muted">表示：</div><div class="qtext" data-prev>${richText(p.text)} ${mathHtml(p.math)}</div>
@@ -304,6 +305,8 @@ function bindCompare(p) {
     Object.assign(cur, problem);
     if (ch) { S.runner.request(cur); changed(); box.querySelector('.qhead').innerHTML = compareHtml(cur, S.ws.problems.indexOf(cur)).match(/<div class="qhead">([\s\S]*?)<\/div>/)[1]; }
   }, 700);
+  const chk = box.querySelector('[data-c="checked"]');
+  if (chk) chk.onchange = () => { const cur = S.ws.problems.find((x) => x.id === p.id); cur.analysis = { ...cur.analysis, teacherChecked: chk.checked }; changed(); };
   box.querySelectorAll('[data-f]').forEach((inp) => inp.addEventListener(inp.type === 'checkbox' ? 'change' : 'input', () => {
     box.querySelector('[data-prev]').innerHTML = `${richText(box.querySelector('[data-f="text"]').value)} ${mathHtml(box.querySelector('[data-f="math"]').value)}`;
     apply();

@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "demo-testcraft",
+    "staging": "<検証用のプロジェクトID（管理者が作成後に記入）>",
+    "production": "<本番のプロジェクトID（管理者が作成後に記入）>"
+  }
+}

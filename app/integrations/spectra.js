@@ -38,55 +38,92 @@ class MockSpectra {
 }
 
 // 実接続。トークンは教員が入力し、sessionStorage（タブを閉じると消える）にのみ保持する
-class HttpSpectra {
-  constructor(endpoint) { this.mode = 'http'; this.label = 'SPECTRA 実接続（未検証）'; this.endpoint = endpoint.replace(/\/$/, ''); }
-  token() { return sessionStorage.getItem('tc-spectra-token') || ''; }
-  async call(path, opts = {}) {
-    const r = await fetch(this.endpoint + path, { ...opts, headers: { Authorization: 'Bearer ' + this.token(), ...(opts.headers || {}) } });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw Object.assign(new Error(body.error || `SPECTRA ${r.status}`), { status: r.status });
-    return body;
+// 再試行：通信の失敗・429・5xx は最大3回まで間隔を延ばして再試行する。依頼（jobs）は冪等キーで重複作成されない。
+const RETRY = [500, 1500, 4000];
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export class HttpSpectra {
+  constructor(endpoint, { fetchImpl, wait = sleep, sessionMode = 'FREE' } = {}) {
+    this.mode = 'http'; this.label = 'SPECTRA 実接続（未検証）'; this.endpoint = endpoint.replace(/\/$/, '');
+    this.fetch = fetchImpl || ((...a) => fetch(...a)); this.wait = wait; this.sessionMode = sessionMode;
+    this.connectedMode = null; this.retries = 0;
+  }
+  token() { return globalThis.sessionStorage?.getItem('tc-spectra-token') || ''; }
+  async call(path, opts = {}, { json = true } = {}) {
+    for (let attempt = 0; ; attempt++) {
+      let r;
+      try {
+        r = await this.fetch(this.endpoint + path, { ...opts, headers: { Authorization: 'Bearer ' + this.token(), ...(opts.headers || {}) } });
+      } catch (e) {
+        if (attempt >= RETRY.length) throw new Error('SPECTRA に接続できません');
+        this.retries++; await this.wait(RETRY[attempt]); continue;
+      }
+      if ((r.status === 429 || r.status >= 500) && attempt < RETRY.length) { this.retries++; await this.wait(RETRY[attempt]); continue; }
+      const body = json ? await r.json().catch(() => ({})) : null;
+      if (!r.ok) throw Object.assign(new Error((body && body.error) || `SPECTRA ${r.status}`), { status: r.status });
+      return body;
+    }
   }
   async analyze(problem) {
     if (!this.token()) return { status: 'manual', engine: 'manual', text: '', math: '', figures: [], unreadable: [], note: 'SPECTRA の接続トークンが未入力です' };
     // 接続（MOCK/FREE のみ。教員トークンでは LIVE を使えない）→ 下書き → 匿名化プレビューの確認 → 依頼 → 実行 → 出力
-    if (!this.connected) {
-      await this.call('/api/v7/education/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: this.sessionMode || 'FREE' }) });
-      this.connected = true;
+    if (!this.connectedMode) {
+      const c = await this.call('/api/v7/education/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: this.sessionMode }) });
+      this.connectedMode = c.mode || this.sessionMode;
     }
-    const blob = await toJpegBlob(problem.image);
-    const draft = await this.call('/api/v4/quality/drafts', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
-    await fetch(`${this.endpoint}/api/v4/quality/drafts/${draft.id}/pages/1/masked`, { headers: { Authorization: 'Bearer ' + this.token() } });
-    // 教材のみを送る前提だが、SPECTRA の匿名化プレビュー確認を経由する（確認は教員が画面で行う）
+    const blob = problem.blob || await toJpegBlob(problem.image);
+    const draft = await this.call('/api/v4/quality/drafts', { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg' }, body: blob });
+    // 教材のみを送る前提だが、SPECTRA の匿名化プレビュー確認を経由する
+    await this.call(`/api/v4/quality/drafts/${draft.id}/pages/1/masked`, {}, { json: false });
+    // 冪等キー：画像の sha と下書き ID（同じ下書きへの再送では依頼を重複作成しない）
+    const key = `${String(problem.sha).slice(0, 40)}-${draft.id}`;
     const job = await this.call('/api/v7/education/jobs', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': problem.sha },
-      body: JSON.stringify({ draft_id: draft.id, revision: draft.revision, confirmed: true, client_reference: 'tc-' + problem.sha.slice(0, 24), contains_math_or_figures: true, quoted_max_microusd: 0 }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+      body: JSON.stringify({ draft_id: draft.id, revision: draft.revision, confirmed: true, client_reference: 'tc-' + String(problem.sha).slice(0, 24), contains_math_or_figures: true, quoted_max_microusd: 0 }),
     });
     const ran = await this.call(`/api/v7/education/jobs/${job.id}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null);
-    for (let i = 0; i < 60 && (ran?.state || ran?.status) !== 'completed'; i++) {
+    let state = ran?.state || ran?.status;
+    for (let i = 0; i < 60 && state !== 'completed'; i++) {
       const s = await this.call(`/api/v7/education/jobs/${job.id}`);
-      const state = s.state || s.status;
+      state = s.state || s.status;
       if (state === 'completed') break;
-      if (state === 'failed' || state === 'cancelled') throw new Error('SPECTRA の解析に失敗しました');
-      await new Promise((r) => setTimeout(r, 2000));
+      if (state === 'failed' || state === 'cancelled') throw new Error('SPECTRA の解析に失敗しました' + (s.error_code ? `（${s.error_code}）` : ''));
+      await this.wait(2000);
     }
+    if (state !== 'completed') throw new Error('SPECTRA の解析が時間内に終わりませんでした');
     const out = await this.call(`/api/v7/education/jobs/${job.id}/export`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    return fromSections(out.sections || []);
+    return fromSections(out.sections || [], { sessionMode: this.connectedMode });
   }
 }
 
 // SPECTRA の test-craft 出力（sections）→ Test Craft の問題（1つ目の小問を採用し、残りは参考として保持）
-export function fromSections(sections) {
+// 構造化された problem_text・formulas が空の場合（無料の OCR など）は、読み取った行（original_transcription）から
+// 日本語を含む行を問題文、それ以外を数式の候補とし、必ず「要確認」にする。
+const JA = /[぀-ヿ一-鿿]/;
+export function fromSections(sections, { sessionMode = 'FREE' } = {}) {
+  const engine = sessionMode === 'MOCK' ? 'spectra-mock' : 'spectra-http';
   const problems = sections.flatMap((s) => s.problems || []);
-  if (!problems.length) return { status: 'error', engine: 'spectra-http', text: '', math: '', figures: [], unreadable: [], note: '問題を抽出できませんでした' };
+  if (!problems.length) return { status: 'error', engine, text: '', math: '', figures: [], unreadable: [], note: '問題を抽出できませんでした' };
   const p = problems[0];
   const latex = (p.formulas || []).map((f) => f.latex).filter(Boolean);
+  let text = [...(p.problem_text || []), ...(p.conditions || [])].join('\n');
+  let math = latex[0] || '';
+  const notes = [];
+  let fallback = false;
+  if (!text && !math && (p.original_transcription || []).length) {
+    fallback = true;
+    const lines = p.original_transcription.map((l) => String(l).trim()).filter(Boolean);
+    text = lines.filter((l) => JA.test(l)).map((l) => l.replace(/^[(（]\s*\d+\s*[)）]\s*/, '')).join('\n');
+    math = lines.filter((l) => !JA.test(l)).join(' ');
+    notes.push('文字の読み取り結果です。数式（指数・分数・根号）は読み違えやすいため、原画像と照合して修正してください');
+  }
+  if (sessionMode === 'MOCK') notes.push('MOCK：画像は解析していません');
+  if (p.image_quality && !['PASS', 'OK'].includes(p.image_quality)) notes.push(`画像の品質：${p.image_quality}`);
+  const unreadable = (p.unreadable || []).map((u) => u.description || String(u));
   return {
-    status: p.unreadable?.length ? 'review' : 'done', engine: 'spectra-http',
-    text: [...(p.problem_text || []), ...(p.conditions || [])].join('\n'),
-    math: latex[0] || '', mathAll: latex,
+    status: fallback || unreadable.length || (p.image_quality && p.image_quality !== 'PASS') || sessionMode === 'MOCK' ? 'review' : 'done',
+    engine, text, math, mathAll: latex,
     figures: (p.figures_tables || []).map((f) => ({ kind: f.kind, description: f.description })),
-    unreadable: (p.unreadable || []).map((u) => u.description),
+    unreadable, note: notes.join(' / '),
     modelAnswers: p.model_answers || [],
     others: problems.length - 1,
     sourceProblemId: p.problem_id,

@@ -20,7 +20,7 @@ ctx.refreshProfile = async () => { ctx.profile = await ctx.repo.profile(); retur
 async function boot() {
   $('#ver').textContent = 'Ver.' + cfg.version;
   try {
-    ctx.backend = cfg.firebase ? await loadFirebase(cfg.firebase, undefined, cfg.appCheck) : new LocalBackend();
+    ctx.backend = cfg.firebase ? await loadFirebase(cfg.firebase, undefined, cfg.appCheck, cfg.emulator || null) : new LocalBackend();
   } catch {
     ctx.render('<div class="card"><h2>接続できません</h2><p>通信を確認して再読み込みしてください。</p></div>');
     return;
@@ -28,8 +28,8 @@ async function boot() {
   ctx.repo = new Repo(ctx.backend);
   const demo = ctx.backend.kind === 'demo';
   const badge = $('#modeBadge');
-  badge.textContent = demo ? 'デモ（端末内・合成データ）' : '';
-  badge.className = 'badge ' + (demo ? 'demo' : '');
+  badge.textContent = demo ? 'デモ（端末内・合成データ）' : ctx.backend.emulator ? 'エミュレータ（開発用・合成データ）' : '';
+  badge.className = 'badge ' + (demo || ctx.backend.emulator ? 'demo' : '');
   if (demo) await ctx.backend.seedDemo();
   $('#signout').onclick = async () => { await ctx.backend.signOut(); location.hash = '#/'; };
   ctx.backend.onAuth(async (user) => {
@@ -86,6 +86,14 @@ function loginScreen() {
       const [uid, name] = a.dataset.demo.split('|');
       await ctx.backend.signIn({ uid, displayName: name });
     }));
+    return;
+  }
+  if (ctx.backend.emulator) {
+    // 開発用（エミュレータ）：合成アカウントでログイン。本番では表示されない
+    const accounts = [['syn-admin', '合成管理者'], ['syn-teacher', '合成教員A'], ['syn-teacher2', '合成教員B'], ['syn-s1', '合成生徒1'], ['syn-s2', '合成生徒2']];
+    ctx.render(`<div class="card"><h2>エミュレータ（開発用）</h2><p class="small muted">Firebase エミュレータに接続しています。合成アカウントだけを使います。</p>
+      <div class="row">${accounts.map(([uid, name]) => `<button class="btn ghost" data-syn="${uid}|${name}">${name}</button>`).join('')}</div></div>`);
+    app.querySelectorAll('[data-syn]').forEach((b) => b.onclick = async () => { const [uid, displayName] = b.dataset.syn.split('|'); await ctx.backend.signIn({ uid, displayName }); });
     return;
   }
   ctx.render(`<div class="card center"><h2>ログイン</h2><p>学校の Google アカウントでログインしてください。</p><button class="btn" id="g">Google でログイン</button></div>`);

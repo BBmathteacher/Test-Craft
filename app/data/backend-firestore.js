@@ -124,7 +124,13 @@ export class FirestoreBackend {
       fn(this.user);
     });
   }
-  async signIn() {
+  async signIn(synthetic = null) {
+    // エミュレータ専用：合成アカウントでログイン（Auth エミュレータは署名なしの ID トークンを受け付ける）
+    if (this.emulator && synthetic) {
+      const cred = this.sdk.au.GoogleAuthProvider.credential(JSON.stringify({ sub: synthetic.uid, email: `${synthetic.uid}@example.com`, email_verified: true, name: synthetic.displayName }));
+      await this.sdk.au.signInWithCredential(this.sdk.auth, cred);
+      return;
+    }
     const p = new this.sdk.au.GoogleAuthProvider();
     p.setCustomParameters({ prompt: 'select_account' });
     await this.sdk.au.signInWithPopup(this.sdk.auth, p);
@@ -136,20 +142,29 @@ export class FirestoreBackend {
 // ブラウザ用：CDN から Firebase SDK を読み込む
 // appCheck（任意）：{ provider: 'recaptcha-enterprise' | 'recaptcha-v3', siteKey }。
 // siteKey が null の間は App Check を使わない（rc.2 は導入準備のみ。強制は Firebase コンソール側で管理者承認後に行う）
-export async function loadFirebase(config, version = '11.10.0', appCheck = null) {
+export const SDK_VERSION = '12.19.0';
+// emulator（開発用）：{ host, firestorePort, authPort }。localhost で ?emulator=1 のときだけ config.js が設定する
+export async function loadFirebase(config, version = SDK_VERSION, appCheck = null, emulator = null) {
   const base = `https://www.gstatic.com/firebasejs/${version}`;
   const [{ initializeApp }, fs, au] = await Promise.all([
     import(`${base}/firebase-app.js`), import(`${base}/firebase-firestore.js`), import(`${base}/firebase-auth.js`),
   ]);
   const app = initializeApp(config);
-  const ac = appCheckOptions(appCheck);
+  const ac = emulator ? null : appCheckOptions(appCheck);
   if (ac) {
     // Firestore・Auth より先に初期化する
     const m = await import(`${base}/firebase-app-check.js`);
     const Provider = ac.provider === 'recaptcha-v3' ? m.ReCaptchaV3Provider : m.ReCaptchaEnterpriseProvider;
     m.initializeAppCheck(app, { provider: new Provider(ac.siteKey), isTokenAutoRefreshEnabled: true });
   }
-  return new FirestoreBackend({ db: fs.getFirestore(app), auth: au.getAuth(app), fs, au });
+  const db = fs.getFirestore(app), auth = au.getAuth(app);
+  if (emulator) {
+    fs.connectFirestoreEmulator(db, emulator.host, emulator.firestorePort);
+    au.connectAuthEmulator(auth, `http://${emulator.host}:${emulator.authPort}`, { disableWarnings: true });
+  }
+  const backend = new FirestoreBackend({ db, auth, fs, au });
+  backend.emulator = !!emulator;
+  return backend;
 }
 
 // App Check 設定の検査（不正な設定では有効化しない）

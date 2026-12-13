@@ -82,6 +82,8 @@ export function approvalBlockers(problem) {
   if (!a.modelAnswer) out.push('模範解答がありません');
   if (!a.template) out.push('解答欄がありません');
   if (a.verification?.status !== 'pass' && !a.teacherConfirmedUnverified) out.push('模範解答の検算が合格していません（教員の確認が必要）');
+  // 読み取り結果が「要確認」（OCR の読み取りのみ・判読不能あり・MOCK など）の問題は、原画像との照合が済むまで承認しない
+  if (problem.analysis?.status === 'review' && !problem.analysis.teacherChecked) out.push('解析結果を原画像と照合していません（手順5）');
   return out;
 }
 

@@ -7,3 +7,4 @@ ui-debug.log
 service-account*.json
 tests/e2e/screens/
 tests/load/out/
+tests/integration/out/

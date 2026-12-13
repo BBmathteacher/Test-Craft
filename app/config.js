@@ -18,6 +18,11 @@ export function runtimeConfig() {
   const cfg = structuredClone(CONFIG);
   // テスト用：?spectra=mock で合成の解析結果を返す
   if (params.get('spectra') === 'mock') cfg.spectra.mode = 'mock';
+  // 開発用：Firebase エミュレータ（localhost のときだけ。本番の Firebase には接続しない demo- プロジェクト）
+  if (params.get('emulator') === '1' && ['localhost', '127.0.0.1'].includes(location.hostname)) {
+    cfg.firebase = { projectId: 'demo-testcraft', apiKey: 'demo-api-key', authDomain: 'demo-testcraft.firebaseapp.com' };
+    cfg.emulator = { host: '127.0.0.1', firestorePort: 8180, authPort: 9099 };
+  }
   // 教員が「連携設定」で入れた接続先（https のみ）。トークンは sessionStorage
   try {
     const se = localStorage.getItem('tc-spectra-endpoint'), qe = localStorage.getItem('tc-quantum-endpoint');

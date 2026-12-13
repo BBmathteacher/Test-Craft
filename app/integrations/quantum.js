@@ -5,12 +5,14 @@
 import { JobQueue, newJob, acceptJobResult } from '../core/revision.js';
 import { runJob } from '../core/quantum-lite.js';
 
+const QRETRY = [500, 1500, 4000];
 export class QuantumRunner {
   constructor(cfg, { onResult, onState }) {
     this.mode = cfg.quantum.mode === 'http' && cfg.quantum.endpoint ? 'http' : 'local';
     this.endpoint = cfg.quantum.endpoint;
     this.label = this.mode === 'http' ? 'QUANTUM 本体（実接続・未検証）' : 'QUANTUM 未接続：代替エンジン（ブラウザ内）';
     this.queue = new JobQueue();
+    this.wait = (ms) => new Promise((r) => setTimeout(r, ms));
     this.onResult = onResult; this.onState = onState || (() => {});
     this.running = false;
     this.worker = null;
@@ -33,13 +35,21 @@ export class QuantumRunner {
   }
   async exec(job, problem) {
     if (this.mode === 'http') {
-      const r = await fetch(this.endpoint.replace(/\/$/, '') + '/api/testcraft/v1/jobs', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': job.jobId, Authorization: 'Bearer ' + (sessionStorage.getItem('tc-quantum-token') || '') },
+      // 再試行：通信の失敗・429・5xx を最大3回。冪等キー＝jobId のため、QUANTUM 側で同じ計算を重ねない
+      const req = {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': job.jobId, Authorization: 'Bearer ' + (globalThis.sessionStorage?.getItem('tc-quantum-token') || '') },
         // 送るのは問題文・数式・ID のみ（生徒情報なし）
         body: JSON.stringify({ schema: 'testcraft-quantum-v1', jobId: job.jobId, problemId: job.problemId, revisionId: job.revisionId, kind: job.kind, text: problem.text, math: problem.math }),
-      });
-      if (!r.ok) throw new Error('QUANTUM ' + r.status);
-      return r.json();
+      };
+      for (let attempt = 0; ; attempt++) {
+        let r = null;
+        try { r = await fetch(this.endpoint.replace(/\/$/, '') + '/api/testcraft/v1/jobs', req); } catch { r = null; }
+        if (r && r.ok) return r.json();
+        const retryable = !r || r.status === 429 || r.status >= 500;
+        if (!retryable || attempt >= QRETRY.length) throw new Error('QUANTUM ' + (r ? r.status : '接続できません'));
+        this.retries = (this.retries || 0) + 1;
+        await this.wait(QRETRY[attempt]);
+      }
     }
     if (this.worker) {
       return new Promise((resolve) => { this.pending.set(job.jobId, resolve); this.worker.postMessage({ job, problem: { text: problem.text, math: problem.math } }); });

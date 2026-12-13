@@ -108,6 +108,7 @@ test('無効化：実接続の失敗通知も、旧リビジョンなら画面�
   try {
     const runner = new QuantumRunner(cfg('http'), { onResult: (job, r) => results.push({ job, r }) });
     assert.equal(runner.mode, 'http');
+    runner.wait = async () => {};
     runner.lookup = () => current;
     runner.request(current);
     for (let i = 0; i < 50 && runner.queue.pending().length; i++) await tick();
@@ -140,4 +141,35 @@ test('App Check：サイトキー未設定なら無効、不正な設定は拒�
   assert.deepEqual(appCheckOptions({ provider: 'recaptcha-v3', siteKey: 'A'.repeat(40) }), { provider: 'recaptcha-v3', siteKey: 'A'.repeat(40) });
   assert.throws(() => appCheckOptions({ provider: 'debug', siteKey: 'A'.repeat(40) }));
   assert.throws(() => appCheckOptions({ provider: 'recaptcha-v3', siteKey: '<script>' }));
+});
+
+test('QUANTUM 実接続：503・通信失敗を再試行し、同じ jobId（冪等キー）で送る。422 は再試行しない', async () => {
+  let current = newProblem({ id: 'p1', math: '2+3' });
+  const results = [];
+  globalThis.sessionStorage = { getItem: () => 'q'.repeat(40) };
+  const origFetch = globalThis.fetch;
+  const seen = [];
+  let n = 0;
+  globalThis.fetch = async (url, opts) => {
+    seen.push(opts.headers['Idempotency-Key']); n += 1;
+    if (n === 1) throw new TypeError('network');
+    if (n === 2) return { ok: false, status: 503 };
+    const b = JSON.parse(opts.body);
+    if (b.kind === 'variants') return { ok: false, status: 422, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => ({ jobId: b.jobId, revisionId: b.revisionId, problemId: b.problemId, status: 'done', modelAnswer: '5', engine: 'bb-quantum' }) };
+  };
+  try {
+    const runner = new QuantumRunner(cfg('http'), { onResult: (job, r) => results.push({ job, r }) });
+    runner.wait = async () => {};
+    runner.lookup = () => current;
+    runner.request(current);
+    for (let i = 0; i < 50 && runner.queue.pending().length; i++) await tick();
+    const ma = results.find((x) => x.job.kind === 'model-answer');
+    assert.equal(ma.r.modelAnswer, '5');
+    assert.equal(runner.retries, 2);
+    assert.equal(seen[0], seen[2], '再送は同じ冪等キー');
+    const va = results.find((x) => x.job.kind === 'variants');
+    assert.equal(va.r.status, 'error', '422 はそのまま失敗（再試行しない）');
+    assert.equal(n, 4);
+  } finally { globalThis.fetch = origFetch; delete globalThis.sessionStorage; }
 });

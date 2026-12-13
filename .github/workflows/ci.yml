@@ -26,10 +26,12 @@ jobs:
       - name: 単体テスト
         run: npm test
       - name: Rules・業務処理・採点ワーカー（エミュレータ）
-        run: npx firebase emulators:exec --project demo-testcraft --only firestore "node --test tests/rules/rules.test.mjs tests/rules/repo-flow.test.mjs tests/rules/worker.test.mjs"
+        run: npx firebase emulators:exec --project demo-testcraft --only firestore "node --test tests/rules/rules.test.mjs tests/rules/repo-flow.test.mjs tests/rules/worker.test.mjs tests/rules/attacks.test.mjs"
       - name: 負荷試験（生徒100人・エミュレータ）
         run: npm run test:load
       - name: ブラウザ通しテスト
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
+      - name: ブラウザ × Firebase エミュレータ（Google 認証・教員承認・権限）
+        run: npm run test:emulator
