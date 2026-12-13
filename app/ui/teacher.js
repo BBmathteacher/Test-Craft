@@ -12,6 +12,7 @@ export async function route(ctx, path) {
   if (a === 'retest') return b ? manage.retest(ctx, b) : manage.pickExam(ctx, 'retest');
   if (a === 'unlock') return manage.unlockCodes(ctx, b);
   if (a === 'classes') return classes(ctx);
+  if (a === 'engines') return engines(ctx);
   return home(ctx);
 }
 
@@ -26,8 +27,8 @@ async function home(ctx) {
       <a class="tile" href="#/t/grade"><span class="ico">✅</span><b>採点・返却</b><small>自動採点・得点修正・返却</small></a>
       <a class="tile" href="#/t/retest"><span class="ico">🔁</span><b>再テスト管理</b><small>未受験者・指定した生徒</small></a>
     </nav>
-    <div class="row between" style="margin-top:10px"><span class="small muted">${esc(ctx.spectra.label)} ／ QUANTUM：${ctx.cfg.quantum.mode === 'http' ? '実接続' : 'ローカル代替エンジン'}</span>
-    <a class="btn ghost small" href="#/t/classes">クラス・名簿</a></div>`);
+    <div class="row between" style="margin-top:10px"><span class="small muted">${esc(ctx.spectra.label)} ／ QUANTUM：${ctx.cfg.quantum.mode === 'http' ? '本体（実接続）' : '代替エンジン（ブラウザ内）'}</span>
+    <span class="row"><a class="btn ghost small" href="#/t/engines">連携設定</a><a class="btn ghost small" href="#/t/classes">クラス・名簿</a></span></div>`);
 }
 
 async function classes(ctx) {
@@ -65,4 +66,36 @@ export function examStatusBadge(e) {
   if (now < e.opensAt) return `<span class="badge info">開始前 ${fmtTime(e.opensAt)}</span>`;
   if (now > e.closesAt) return '<span class="badge warn">終了時刻を過ぎています</span>';
   return '<span class="badge ok">配信中</span>';
+}
+
+// 連携設定：SPECTRA・QUANTUM の接続先（端末に保存）とトークン（このタブだけ）
+async function engines(ctx) {
+  const v = (k) => esc(localStorage.getItem(k) || '');
+  ctx.render(`<div class="crumbs"><a href="#/">トップ</a> › 連携設定</div>
+    <div class="card"><h2>SPECTRA・QUANTUM の連携</h2>
+    <p class="small muted">接続先は管理者から伝えられた https のアドレスを入れます。トークンはこのタブを閉じると消えます（端末には保存しません）。
+    未設定の場合、SPECTRA は手入力、QUANTUM はブラウザ内の代替エンジンで動きます。送るのは教材の画像・問題文・数式だけで、生徒の情報は送りません。</p>
+    <div class="form">
+      <label>SPECTRA 接続先<input id="se" placeholder="https://..." value="${v('tc-spectra-endpoint')}"></label>
+      <label>SPECTRA トークン<input id="st" type="password" autocomplete="off"></label>
+      <label>QUANTUM 接続先<input id="qe" placeholder="https://..." value="${v('tc-quantum-endpoint')}"></label>
+      <label>QUANTUM トークン<input id="qt" type="password" autocomplete="off"></label></div>
+    <div class="row end"><button class="btn ghost" id="clear">接続を解除</button><button class="btn" id="save">保存</button></div>
+    <p class="small">現在：${esc(ctx.spectra.label)} ／ QUANTUM ${ctx.cfg.quantum.mode === 'http' ? '本体（実接続・未検証）' : '代替エンジン（ブラウザ内）'}</p></div>`);
+  const $ = (s) => ctx.app.querySelector(s);
+  const ok = (u) => !u || /^https:\/\/[a-z0-9.-]+(:\d+)?(\/[\w./-]*)?$/i.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/.test(u);
+  $('#save').onclick = () => {
+    const se = $('#se').value.trim(), qe = $('#qe').value.trim();
+    if (!ok(se) || !ok(qe)) return toast('接続先は https のアドレスを入れてください', 'ng');
+    se ? localStorage.setItem('tc-spectra-endpoint', se) : localStorage.removeItem('tc-spectra-endpoint');
+    qe ? localStorage.setItem('tc-quantum-endpoint', qe) : localStorage.removeItem('tc-quantum-endpoint');
+    if ($('#st').value) sessionStorage.setItem('tc-spectra-token', $('#st').value);
+    if ($('#qt').value) sessionStorage.setItem('tc-quantum-token', $('#qt').value);
+    toast('保存しました。画面を再読み込みすると反映されます', 'ok');
+  };
+  $('#clear').onclick = () => {
+    for (const k of ['tc-spectra-endpoint', 'tc-quantum-endpoint']) localStorage.removeItem(k);
+    for (const k of ['tc-spectra-token', 'tc-quantum-token']) sessionStorage.removeItem(k);
+    toast('接続を解除しました。再読み込みすると反映されます', 'ok');
+  };
 }

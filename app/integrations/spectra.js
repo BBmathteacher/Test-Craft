@@ -49,17 +49,25 @@ class HttpSpectra {
   }
   async analyze(problem) {
     if (!this.token()) return { status: 'manual', engine: 'manual', text: '', math: '', figures: [], unreadable: [], note: 'SPECTRA の接続トークンが未入力です' };
+    // 接続（MOCK/FREE のみ。教員トークンでは LIVE を使えない）→ 下書き → 匿名化プレビューの確認 → 依頼 → 実行 → 出力
+    if (!this.connected) {
+      await this.call('/api/v7/education/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: this.sessionMode || 'FREE' }) });
+      this.connected = true;
+    }
     const blob = await toJpegBlob(problem.image);
     const draft = await this.call('/api/v4/quality/drafts', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+    await fetch(`${this.endpoint}/api/v4/quality/drafts/${draft.id}/pages/1/masked`, { headers: { Authorization: 'Bearer ' + this.token() } });
     // 教材のみを送る前提だが、SPECTRA の匿名化プレビュー確認を経由する（確認は教員が画面で行う）
     const job = await this.call('/api/v7/education/jobs', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': problem.sha },
       body: JSON.stringify({ draft_id: draft.id, revision: draft.revision, confirmed: true, client_reference: 'tc-' + problem.sha.slice(0, 24), contains_math_or_figures: true, quoted_max_microusd: 0 }),
     });
-    for (let i = 0; i < 60; i++) {
+    const ran = await this.call(`/api/v7/education/jobs/${job.id}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => null);
+    for (let i = 0; i < 60 && (ran?.state || ran?.status) !== 'completed'; i++) {
       const s = await this.call(`/api/v7/education/jobs/${job.id}`);
-      if (s.status === 'completed') break;
-      if (s.status === 'failed' || s.status === 'cancelled') throw new Error('SPECTRA の解析に失敗しました');
+      const state = s.state || s.status;
+      if (state === 'completed') break;
+      if (state === 'failed' || state === 'cancelled') throw new Error('SPECTRA の解析に失敗しました');
       await new Promise((r) => setTimeout(r, 2000));
     }
     const out = await this.call(`/api/v7/education/jobs/${job.id}/export`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });

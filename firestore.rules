@@ -109,7 +109,8 @@ service cloud.firestore {
       return d.minutes is int && d.minutes >= 1 && d.minutes <= 180 && d.mode in ['normal', 'secure']
         && d.kind in ['main', 'retest'] && d.opensAt is timestamp && d.closesAt is timestamp && d.closesAt > d.opensAt
         && d.questions is list && d.questions.size() >= 1 && d.questions.size() <= 50 && d.contentDigest is string
-        && (d.mode == 'normal' || (d.packageOpenAt is timestamp && d.uploadUntil is timestamp && d.package is map));
+        && (d.mode == 'normal' || (d.packageOpenAt is timestamp && d.uploadUntil is timestamp && d.package is map))
+        && (!('keyReleaseAt' in d) || (d.mode == 'secure' && d.keyReleaseAt is timestamp && d.keyReleaseAt <= d.closesAt));
     }
     match /exams/{examId} {
       allow get: if isAdmin() || (isTeacher() && resource.data.ownerUid == uid()) || (signedIn() && studentMayRead(examId, resource.data));
@@ -131,6 +132,16 @@ service cloud.firestore {
         allow get: if ownsExam(examId) || (signedIn() && studentId == uid());
         allow list: if ownsExam(examId);
         allow create: if ownsExam(examId) && exam(examId).status == 'draft';
+        allow update, delete: if false;
+      }
+
+      // 本番環境モードの鍵片：開始時刻（keyReleaseAt）以降、受験できる生徒だけが読める。配信後は変更不可
+      match /release/{name} {
+        allow get: if ownsExam(examId) || (signedIn() && studentMayRead(examId, exam(examId))
+          && exam(examId).keyReleaseAt is timestamp && request.time >= exam(examId).keyReleaseAt);
+        allow list: if ownsExam(examId);
+        allow create: if ownsExam(examId) && exam(examId).status == 'draft' && name == 'key'
+          && data().keys().hasOnly(['share']) && data().share is string && data().share.matches('^[0-9a-f]{32}$');
         allow update, delete: if false;
       }
 

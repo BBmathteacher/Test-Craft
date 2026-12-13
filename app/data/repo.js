@@ -70,7 +70,7 @@ export class Repo {
 
   // ---------- 配信 ----------
   // exam: 配信用（正答なし）、keys: 正答・採点基準、assets: {sha: {data,type,w,h}}
-  async publishExam({ exam, keys, assets = {}, targets = [], feed = true }) {
+  async publishExam({ exam, keys, assets = {}, targets = [], feed = true, release = null }) {
     const id = exam.id || randomId('e', 10);
     const { id: _drop, ...rest } = exam;
     const draft = { ...rest, ownerUid: this.uid, status: 'draft', createdAt: SERVER_TIME, updatedAt: SERVER_TIME };
@@ -78,6 +78,8 @@ export class Repo {
     const ops = [{ op: 'set', path: `exams/${id}/keys/main`, data: keys }];
     for (const [sha, a] of Object.entries(assets)) ops.push({ op: 'set', path: `exams/${id}/assets/${sha}`, data: a });
     for (const t of targets) ops.push({ op: 'set', path: `exams/${id}/targets/${t.uid}`, data: { reasons: t.reasons } });
+    // 本番環境モード：開始時刻まで読めない鍵片（Rules で時刻を照合）
+    if (release) ops.push({ op: 'set', path: `exams/${id}/release/key`, data: { share: release.share } });
     await this.b.batch(ops);
     await this.b.update('exams/' + id, { status: 'published', updatedAt: SERVER_TIME });
     const after = [];
@@ -88,6 +90,12 @@ export class Repo {
     await this.audit('publish', 'exams/' + id, { kind: exam.kind, mode: exam.mode, questions: exam.questions.length, digest: exam.contentDigest });
     await this.metric({ exams: 1 });
     return id;
+  }
+  // 本番環境モード：開始時刻以降だけ読める鍵片。デモでも同じ時刻判定をする（Firestore では Rules が判定）
+  async getRelease(exam) {
+    if (!exam?.keyReleaseAt || this.b.now() < exam.keyReleaseAt) return null;
+    const path = `exams/${exam.id}/release/key`;
+    return (await (this.b.getFresh ? this.b.getFresh(path) : this.b.get(path)))?.share || null;
   }
   async listExams() { return (await this.b.list('exams', [['ownerUid', '==', this.uid]])).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)); }
   async getExam(id) { const e = await this.b.get('exams/' + id); return e ? { id, ...e } : null; }

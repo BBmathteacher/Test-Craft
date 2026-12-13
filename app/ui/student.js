@@ -290,12 +290,19 @@ async function secureExam(ctx, e, key, sess) {
   }
   const pkgKey = key.replace('sess:', 'pkg:');
   let pkg = await local.get(pkgKey);
-  if (!pkg && e?.package) { pkg = { examId: e.id, title: e.title, minutes: e.minutes, package: e.package, savedAt: Date.now() }; await local.set(pkgKey, pkg); }
+  if (!pkg && e?.package) { pkg = { examId: e.id, title: e.title, minutes: e.minutes, package: e.package, keyReleaseAt: e.keyReleaseAt || null, savedAt: Date.now() }; await local.set(pkgKey, pkg); }
   if (!pkg) return ctx.render('<div class="card"><p>問題データをまだ受け取っていません。事前取得の時刻になったら通信がある状態で開いてください。</p></div>');
+  // 開始の鍵（鍵片）：受験開始時刻以降、通信がある間に受け取る。受け取った後に機内モードにする
+  const needShare = pkg.package.sealed.keyRelease === 'time';
+  if (needShare && !pkg.share && navigator.onLine && pkg.keyReleaseAt && Date.now() >= pkg.keyReleaseAt) {
+    const share = await ctx.repo.getRelease({ id: pkg.examId, keyReleaseAt: pkg.keyReleaseAt }).catch(() => null);
+    if (share) { pkg.share = share; await local.set(pkgKey, pkg); }
+  }
   ctx.render(`<div class="card"><h2>${esc(pkg.title)}（本番環境モード）</h2>
     <p><span class="badge ok">問題データを端末に保存しました</span>（暗号化されており、開始コードがないと読めません）</p>
     <h3>受験前の確認（先生の指示に従ってください）</h3>
     <table class="small"><tr><th>項目</th><th>確認方法</th><th>状態</th></tr>
+      ${needShare ? `<tr><td>開始の鍵</td><td>受験開始（${fmtTime(pkg.keyReleaseAt)}）以降に、通信がある状態で受け取る</td><td id="ks">${pkg.share ? '<span class="badge ok">受け取り済み</span>' : '<button class="btn small" id="getkey">受け取る</button>'}</td></tr>` : ''}
       <tr><td>機内モード</td><td>端末の設定（アプリでは強制できません）</td><td id="net">${navigator.onLine ? '<span class="badge ng">通信あり</span>' : '<span class="badge ok">通信なし</span>'}</td></tr>
       <tr><td>Wi-Fi・Bluetooth オフ</td><td>端末の設定・先生の目視</td><td>自己確認</td></tr>
       <tr><td>アクセスガイド（iPad）</td><td>端末の設定・先生の目視</td><td>自己確認</td></tr>
@@ -306,12 +313,23 @@ async function secureExam(ctx, e, key, sess) {
     <div class="row end"><a class="btn ghost" href="#/s/take">戻る</a><button class="btn" id="go">開始</button></div></div>`);
   const netUpdate = () => { const el = ctx.app.querySelector('#net'); if (el) el.innerHTML = navigator.onLine ? '<span class="badge ng">通信あり</span>' : '<span class="badge ok">通信なし</span>'; };
   addEventListener('online', netUpdate); addEventListener('offline', netUpdate);
+  const gk = ctx.app.querySelector('#getkey');
+  if (gk) gk.onclick = async () => {
+    if (!navigator.onLine) return toast('通信がある状態で受け取ってください（受け取った後に機内モードにします）', 'ng');
+    if (pkg.keyReleaseAt && Date.now() < pkg.keyReleaseAt) return toast(`受験開始（${fmtTime(pkg.keyReleaseAt)}）まで受け取れません`, 'ng');
+    const share = await ctx.repo.getRelease({ id: pkg.examId, keyReleaseAt: pkg.keyReleaseAt }).catch(() => null);
+    if (!share) return toast('受け取れませんでした。先生に伝えてください', 'ng');
+    pkg.share = share; await local.set(pkgKey, pkg);
+    ctx.app.querySelector('#ks').innerHTML = '<span class="badge ok">受け取り済み</span>';
+    toast('開始の鍵を受け取りました。機内モードにしてください', 'ok');
+  };
   ctx.app.querySelector('#go').onclick = async (ev) => {
     if (!ctx.app.querySelector('#ready').checked) return toast('準備の確認にチェックしてください', 'ng');
+    if (needShare && !pkg.share) return toast('先に「開始の鍵」を受け取ってください', 'ng');
     if (navigator.onLine && !(await confirmDialog('通信がつながっています。機内モードにしてから開始してください。\nこのまま開始すると、記録に残ります。', { ok: 'このまま開始' }))) return;
     ev.target.disabled = true; ev.target.textContent = '確認中…';
     let payload;
-    try { payload = await openPackage(pkg.package.sealed, ctx.app.querySelector('#sc').value.trim()); }
+    try { payload = await openPackage(pkg.package.sealed, ctx.app.querySelector('#sc').value.trim(), pkg.share || null); }
     catch (err) { ev.target.disabled = false; ev.target.textContent = '開始'; return toast(err.message, 'ng'); }
     const s = S.createSession({ examId: pkg.examId, attemptId: randomId('a', 8), mode: 'secure', durationMs: payload.minutes * 60000, questionIds: payload.questions.map((q) => q.id) });
     s.title = payload.title; s.questions = payload.questions; s.unlock = pkg.package.unlock; s.startedOnline = navigator.onLine;

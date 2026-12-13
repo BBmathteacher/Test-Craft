@@ -30,17 +30,24 @@ async function aesKey(code, salt, iterations) {
 }
 
 // 配信パッケージ：問題（正答なし）を開始コードで暗号化
-export async function sealPackage(payload, startCode, { iterations = PACKAGE_ITERATIONS } = {}) {
+// share（開始時刻まで配らない128ビットの鍵片）を渡すと、鍵は「開始コード + 鍵片」から作る。
+// 事前取得したパッケージだけでは、6桁の総当たりをしても復号できない（docs/START-CODE-OPTIONS.md）。
+export const SHARE_PATTERN = /^[0-9a-f]{32}$/;
+export function newShare() { return Array.from(randomBytes(16), (b) => b.toString(16).padStart(2, '0')).join(''); }
+
+export async function sealPackage(payload, startCode, { iterations = PACKAGE_ITERATIONS, share = null } = {}) {
   if (!/^\d{6}$/.test(startCode)) throw new Error('開始コードは6桁の数字です');
+  if (share != null && !SHARE_PATTERN.test(share)) throw new Error('鍵片の形式が不正です');
   const salt = randomBytes(16), iv = randomBytes(12);
-  const key = await aesKey(startCode, salt, iterations);
+  const key = await aesKey(share ? `${startCode}:${share}` : startCode, salt, iterations);
   const cipher = new Uint8Array(await subtle().encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(payload))));
-  return { alg: 'PBKDF2-SHA256/AES-256-GCM', iterations, salt: b64(salt), iv: b64(iv), cipher: b64(cipher) };
+  return { alg: 'PBKDF2-SHA256/AES-256-GCM', iterations, salt: b64(salt), iv: b64(iv), cipher: b64(cipher), keyRelease: share ? 'time' : 'none' };
 }
 
-export async function openPackage(sealed, startCode) {
+export async function openPackage(sealed, startCode, share = null) {
   if (!/^\d{6}$/.test(String(startCode))) throw new Error('開始コードは6桁の数字です');
-  const key = await aesKey(String(startCode), unb64(sealed.salt), sealed.iterations);
+  if (sealed.keyRelease === 'time' && !SHARE_PATTERN.test(String(share || ''))) throw new Error('開始の鍵をまだ受け取っていません');
+  const key = await aesKey(sealed.keyRelease === 'time' ? `${startCode}:${share}` : String(startCode), unb64(sealed.salt), sealed.iterations);
   try {
     const plain = await subtle().decrypt({ name: 'AES-GCM', iv: unb64(sealed.iv) }, key, unb64(sealed.cipher));
     return JSON.parse(dec.decode(plain));

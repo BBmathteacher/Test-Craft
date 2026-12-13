@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../../app/core/exam-session.js';
-import { sealPackage, openPackage, buildUnlockVerifiers, unlockCodeFor, checkUnlockCode, randomDigits } from '../../app/core/codes.js';
+import { sealPackage, openPackage, buildUnlockVerifiers, unlockCodeFor, checkUnlockCode, randomDigits, newShare } from '../../app/core/codes.js';
 
 const clockAt = (wall, mono, boot = 'b1') => ({ wall, mono, boot });
 const mk = (mode = 'secure') => S.start(S.createSession({ examId: 'e1', attemptId: 'a1', mode, durationMs: 600000, questionIds: ['q1', 'q2'] }), clockAt(1000, 0));
@@ -104,4 +104,17 @@ test('解除コード：端末には検証用ハッシュのみ、番号ごと�
   assert.equal(await checkUnlockCode(set, 1, c0) && c0 !== c1, false, '別の番号のコードでは解除できない');
   assert.equal(await checkUnlockCode(set, 0, '12345'), false);
   assert.notEqual(await unlockCodeFor(secret, 'e2', 0), await unlockCodeFor(secret, 'e1', 0) === c0 ? null : 'x');
+});
+
+test('開始の鍵片：鍵片なしでは正しい開始コードでも開けない', async () => {
+  const code = '123456', share = newShare();
+  assert.match(share, /^[0-9a-f]{32}$/);
+  const sealed = await sealPackage({ questions: [{ id: 'q1' }] }, code, { iterations: 1000, share });
+  assert.equal(sealed.keyRelease, 'time');
+  await assert.rejects(openPackage(sealed, code), /開始の鍵/);
+  await assert.rejects(openPackage(sealed, code, newShare()), /開始コードが違います/);
+  assert.equal((await openPackage(sealed, code, share)).questions[0].id, 'q1');
+  const plain = await sealPackage({ questions: [] }, code, { iterations: 1000 });
+  assert.equal(plain.keyRelease, 'none');
+  assert.deepEqual((await openPackage(plain, code)).questions, []);
 });

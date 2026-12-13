@@ -8,8 +8,9 @@ import { buildTemplate, checkTemplate, publicTemplate, totalPoints, distributePo
 import { extractTask, verify, solve } from '../core/quantum-lite.js';
 import { MathUnsupported } from '../core/math-expr.js';
 import { digest, randomId } from '../core/hash.js';
-import { sealPackage, buildUnlockVerifiers, randomDigits } from '../core/codes.js';
+import { sealPackage, buildUnlockVerifiers, randomDigits, newShare } from '../core/codes.js';
 import { SPARE_RULES } from '../core/retest.js';
+import { engineBadge, provenance, provenanceWarnings } from '../integrations/engines.js';
 
 export const STEPS = ['テスト作成', 'ファイル選択・撮影', 'トリミング', 'SPECTRA解析', '原画像と比較', '生徒画面の確認', '模範解答・解答欄', '配点・順序・時間', '最終承認', '配信'];
 
@@ -236,7 +237,7 @@ async function addCrop(page, box) {
 
 // 4. SPECTRA 解析（終わった問題から QUANTUM をバックグラウンドで起動）
 function step3(el) {
-  const list = () => S.ws.problems.map((p, i) => `<tr><td>問${i + 1}</td><td>${p.analysis ? statusBadge(p.analysis.status) : '<span class="badge">未解析</span>'}</td>
+  const list = () => S.ws.problems.map((p, i) => `<tr><td>問${i + 1}</td><td>${p.analysis ? statusBadge(p.analysis.status) + ' ' + engineBadge(p.analysis.engine) : '<span class="badge">未解析</span>'}</td>
     <td class="small">${esc(p.analysis?.note || '')}${p.analysis?.unreadable?.length ? `<br><span class="badge warn">判読不能 ${p.analysis.unreadable.length}</span>` : ''}</td><td>${qBadge(p)}</td></tr>`).join('');
   el.innerHTML = `<div class="card"><h2>4. BB SPECTRA による解析</h2>
     <p class="small"><span class="badge info">${esc(S.ctx.spectra.label)}</span> 送るのは切り出した教材画像だけです。生徒の氏名・得点・個人情報は送りません。</p>
@@ -336,7 +337,7 @@ function answerHtml(p, i) {
   const a = p.artifacts?.revisionId === p.revisionId ? p.artifacts : null;
   const t = a?.template;
   const issues = t ? checkTemplate(t, a.modelAnswer) : [];
-  return `<div class="qhead"><b>問${i + 1}</b>${qBadge(p)}<span class="small muted">${esc(a?.engine || '')}</span></div>
+  return `<div class="qhead"><b>問${i + 1}</b>${qBadge(p)}${a?.engine ? engineBadge(a.answerSource === 'teacher' ? 'teacher' : a.engine) : ''}</div>
     <div class="qtext">${richText(p.text)} ${mathHtml(p.math)}</div>
     ${!a ? '<p class="muted">QUANTUM で準備中です…</p>' : `
     <div class="form" style="margin-top:6px"><label>模範解答（表記どおりに空欄を作ります）<input data-a="answer" value="${esc(a.modelAnswer || '')}" placeholder="例：-3/4、2√3、x=2, 3"></label>
@@ -410,7 +411,8 @@ function step7(el) {
     <label>受験開始<input id="oa" type="datetime-local" value="${toLocalInput(ws.opensAt)}"></label>
     <label>受付終了<input id="ca" type="datetime-local" value="${toLocalInput(ws.closesAt)}"></label>
     ${ws.mode === 'secure' ? `<label>事前取得の開始<input id="pa" type="datetime-local" value="${toLocalInput(ws.packageOpenAt)}"></label>
-      <label>オフライン答案の提出期限<input id="ua" type="datetime-local" value="${toLocalInput(ws.uploadUntil)}"></label>` : ''}
+      <label>オフライン答案の提出期限<input id="ua" type="datetime-local" value="${toLocalInput(ws.uploadUntil)}"></label>
+      <label class="inline"><input type="checkbox" id="kr" ${ws.keyRelease !== 'none' ? 'checked' : ''}> 開始の鍵を受験開始時刻まで配らない（推奨）</label>` : ''}
     <label>予備類題の使用条件<select id="spare">${Object.entries(SPARE_RULES).map(([k, v]) => `<option value="${k}" ${ws.spareRule === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label></div>
     ${ws.mode === 'secure' ? '<p class="notice">本番環境モードは実機検証前の実験機能です。問題は開始コードで暗号化して事前に配りますが、端末を解析できる生徒に対して完全な秘匿はできません。事前取得の開始は受験の直前にしてください。</p>' : ''}</div>`;
   const mv = (i, d) => { const a = ws.problems; [a[i], a[i + d]] = [a[i + d], a[i]]; changed(); step7(el); };
@@ -422,6 +424,7 @@ function step7(el) {
   el.querySelector('#spare').onchange = (e) => { ws.spareRule = e.target.value; changed(); };
   const pa = el.querySelector('#pa'); if (pa) pa.onchange = (e) => { ws.packageOpenAt = fromLocalInput(e.target.value); changed(); };
   const ua = el.querySelector('#ua'); if (ua) ua.onchange = (e) => { ws.uploadUntil = fromLocalInput(e.target.value); changed(); };
+  const kr = el.querySelector('#kr'); if (kr) kr.onchange = (e) => { ws.keyRelease = e.target.checked ? 'time' : 'none'; changed(); };
 }
 
 // 9. 教員による最終承認
@@ -431,6 +434,7 @@ function step8(el) {
     <div class="scroll"><table><tr><th>問題</th><th>模範解答</th><th>状態</th><th></th></tr>${rows.map(({ p, i, blockers, ok }) => `<tr><td>問${i + 1}</td><td>${esc(p.artifacts?.modelAnswer || '—')}</td>
       <td>${ok ? '<span class="badge ok">承認済み</span>' : blockers.length ? blockers.map((b) => `<div class="small" style="color:var(--ng)">${esc(b)}</div>`).join('') : '<span class="badge warn">未承認</span>'}</td>
       <td>${ok ? `<button class="btn small ghost" data-un="${esc(p.id)}">取消</button>` : `<button class="btn small ok" data-ap="${esc(p.id)}" ${blockers.length ? 'disabled' : ''}>承認</button>`}</td></tr>`).join('')}</table></div>
+    ${provenanceWarnings(S.ws.problems).map((w) => `<p class="notice">${esc(w)}</p>`).join('')}
     <div class="row end"><button class="btn ok" id="all" ${rows.every((r) => r.ok || !r.blockers.length) ? '' : 'disabled'}>すべて承認</button></div></div>`;
   const uid = S.ctx.repo.uid;
   el.querySelectorAll('[data-ap]').forEach((b) => b.onclick = () => { const p = S.ws.problems.find((x) => x.id === b.dataset.ap); Object.assign(p, approveProblem(p, uid)); changed(); step8(el); });
@@ -447,7 +451,8 @@ function step9(el) {
   }
   const total = ws.problems.reduce((s, p) => s + totalPoints(p.artifacts.template), 0);
   el.innerHTML = `<div class="card"><h2>10. 配信</h2><div class="kv"><span>テスト名</span><b>${esc(ws.title)}</b><span>クラス</span><span>${esc(S.classes.find((c) => c.id === ws.classId)?.name || '')}</span>
-    <span>問題数・満点</span><span>${ws.problems.length}問・${total}点</span><span>制限時間</span><span>${ws.minutes}分</span>
+    <span>問題数・満点</span><span>${ws.problems.length}問・${total}点</span>
+    <span>解析・模範解答</span><span>${[...new Set(ws.problems.flatMap((p) => Object.values(provenance(p))).filter(Boolean))].map(engineBadge).join(' ')}</span><span>制限時間</span><span>${ws.minutes}分</span>
     <span>受験期間</span><span>${new Date(ws.opensAt).toLocaleString('ja-JP')} 〜 ${new Date(ws.closesAt).toLocaleString('ja-JP')}</span>
     <span>本番環境モード</span><span>${ws.mode === 'secure' ? 'ON（実験機能）' : 'OFF'}</span></div>
     <p class="small muted">配信後は問題・配点・採点基準を変更できません。結果は教員が確認して返却するまで生徒に公開されません。</p>
@@ -472,25 +477,29 @@ async function publish() {
   const questions = ws.problems.map((p, i) => {
     const t = p.artifacts.template;
     keys[p.id] = t; modelAnswers[p.id] = p.artifacts.modelAnswer;
-    sources[p.id] = { revisionId: p.revisionId, approvedBy: p.approval.by, verification: p.artifacts.verification?.status || 'unverified', engine: p.artifacts.engine || null };
+    sources[p.id] = { revisionId: p.revisionId, approvedBy: p.approval.by, verification: p.artifacts.verification?.status || 'unverified', engine: p.artifacts.engine || null, provenance: provenance(p) };
     if (p.useFigure) assets[p.imageSha] = { data: S.images.get(p.imageSha), type: 'image/webp' };
     return { id: p.id, no: i + 1, points: totalPoints(t), text: p.text, math: p.math, figure: p.useFigure ? p.imageSha : null, template: publicTemplate(t) };
   });
   const exam = { id: examId, title: ws.title, kind: 'main', classId: ws.classId, mode: ws.mode, minutes: ws.minutes, opensAt: ws.opensAt, closesAt: ws.closesAt,
     questions, contentDigest: digest(questions), workspaceId: ws.id || null };
   const keyDoc = { keys, modelAnswers, sources, spareRule: ws.spareRule };
+  let release = null;
   if (ws.mode === 'secure') {
     const startCode = randomDigits(6);
     const unlockSecret = randomId('', 24);
     const payload = { examId, title: ws.title, minutes: ws.minutes, questions: questions.map((q) => ({ ...q, figureData: q.figure ? assets[q.figure].data : null })) };
-    exam.package = { sealed: await sealPackage(payload, startCode), unlock: await buildUnlockVerifiers(unlockSecret, examId) };
+    // 既定：開始の鍵（鍵片）は受験開始時刻まで配らない。事前取得した問題を総当たりで開けないようにする
+    const share = ws.keyRelease === 'none' ? null : newShare();
+    exam.package = { sealed: await sealPackage(payload, startCode, { share }), unlock: await buildUnlockVerifiers(unlockSecret, examId) };
+    if (share) { exam.keyReleaseAt = ws.opensAt; release = { share }; }
     exam.questions = questions.map((q) => ({ id: q.id, no: q.no, points: q.points }));
     exam.contentDigest = digest(questions);
     exam.packageOpenAt = ws.packageOpenAt; exam.uploadUntil = ws.uploadUntil;
     keyDoc.startCode = startCode; keyDoc.unlockSecret = unlockSecret;
     ws.secureInfo = { startCode };
   }
-  const id = await repo.publishExam({ exam, keys: keyDoc, assets: ws.mode === 'secure' ? {} : assets });
+  const id = await repo.publishExam({ exam, keys: keyDoc, assets: ws.mode === 'secure' ? {} : assets, release });
   ws.publishedExamId = id;
   await repo.metric({ modelAnswers: ws.problems.length, verifyPass: ws.problems.filter((p) => p.artifacts.verification?.status === 'pass').length,
     verifyFail: ws.problems.filter((p) => p.artifacts.verification?.status === 'fail').length,

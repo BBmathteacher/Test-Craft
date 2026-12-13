@@ -125,6 +125,26 @@ test('本番環境モード：確定済み答案を受付期限まで一度だ�
   await assertFails(setDoc(doc(as('s1'), 'exams/sec2/attempts/s1'), sub), '受付期限後は不可');
 });
 
+test('本番環境モード：開始の鍵片は開始時刻まで生徒に読めない・配信後は変更不可', async () => {
+  await base();
+  const share = 'a'.repeat(32);
+  await seed(async (db) => {
+    await setDoc(doc(db, 'exams/kr1'), publishedExam({ mode: 'secure', packageOpenAt: past(), uploadUntil: future(120), package: { cipher: 'x' }, keyReleaseAt: future(10) }));
+    await setDoc(doc(db, 'exams/kr1/release/key'), { share });
+    await setDoc(doc(db, 'exams/kr2'), publishedExam({ mode: 'secure', packageOpenAt: past(), uploadUntil: future(120), package: { cipher: 'x' }, keyReleaseAt: past() }));
+    await setDoc(doc(db, 'exams/kr2/release/key'), { share });
+    await setDoc(doc(db, 'users/s9'), { role: 'student', status: 'approved', displayName: 'demo-s9', createdAt: past() });
+  });
+  await assertSucceeds(getDoc(doc(as('s1'), 'exams/kr1')), '暗号化パッケージは事前取得できる');
+  await assertFails(getDoc(doc(as('s1'), 'exams/kr1/release/key')), '開始前は鍵片を読めない');
+  await assertSucceeds(getDoc(doc(as('s1'), 'exams/kr2/release/key')), '開始後は読める');
+  await assertFails(getDoc(doc(as('s9'), 'exams/kr2/release/key')), 'クラス外の生徒は読めない');
+  await assertSucceeds(getDoc(doc(as('t1'), 'exams/kr1/release/key')), '担当教員は読める');
+  await assertFails(setDoc(doc(as('t1'), 'exams/kr2/release/key'), { share: 'b'.repeat(32) }), '配信後は変更不可');
+  await assertFails(setDoc(doc(as('t1'), 'exams/draft1/release/key'), { share: 'short' }), '形式不正');
+  await assertSucceeds(setDoc(doc(as('t1'), 'exams/draft1/release/key'), { share }), '下書き中は作成できる');
+});
+
 test('結果：返却前は非公開、本人のみ。修正履歴は追記のみ', async () => {
   await base();
   const t = as('t1');

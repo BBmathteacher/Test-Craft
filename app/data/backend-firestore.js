@@ -2,7 +2,7 @@
 // 時刻の項目（TIME_FIELDS）はアプリ内ではミリ秒の数値、Firestore では Timestamp として保存する。
 import { SERVER_TIME } from './backend-local.js';
 
-export const TIME_FIELDS = new Set(['opensAt', 'closesAt', 'packageOpenAt', 'uploadUntil', 'createdAt', 'startedAt', 'savedAt', 'submittedAt',
+export const TIME_FIELDS = new Set(['opensAt', 'closesAt', 'packageOpenAt', 'uploadUntil', 'keyReleaseAt', 'createdAt', 'startedAt', 'savedAt', 'submittedAt',
   'joinedAt', 'at', 'expiresAt', 'updatedAt', 'approvedAt', 'releasedAt', 'gradedAt']);
 
 export class FirestoreBackend {
@@ -17,6 +17,15 @@ export class FirestoreBackend {
     this.reads = 0; this.writes = 0; // 端末内の概算（Dev Core 表示用）
   }
   now() { return Date.now(); }
+  // 時刻で解放される文書の読み取り。拒否された場合は通信を張り直して1回だけ再試行する。
+  // （エミュレータでは、接続を開いた時刻が Rules の request.time に使われ、事前取得から接続を
+  //   保ったままだと開始時刻後も拒否されることを確認した。本番の挙動は実機で要確認）
+  async getFresh(path) {
+    const first = await this.get(path);
+    if (first || !this.fs.disableNetwork) return first;
+    try { await this.fs.disableNetwork(this.db); } finally { await this.fs.enableNetwork(this.db); }
+    return this.get(path);
+  }
   toStore(data) {
     const { serverTimestamp, Timestamp } = this.fs;
     const walk = (v, key) => {
@@ -125,11 +134,28 @@ export class FirestoreBackend {
 }
 
 // ブラウザ用：CDN から Firebase SDK を読み込む
-export async function loadFirebase(config, version = '11.10.0') {
+// appCheck（任意）：{ provider: 'recaptcha-enterprise' | 'recaptcha-v3', siteKey }。
+// siteKey が null の間は App Check を使わない（rc.2 は導入準備のみ。強制は Firebase コンソール側で管理者承認後に行う）
+export async function loadFirebase(config, version = '11.10.0', appCheck = null) {
   const base = `https://www.gstatic.com/firebasejs/${version}`;
   const [{ initializeApp }, fs, au] = await Promise.all([
     import(`${base}/firebase-app.js`), import(`${base}/firebase-firestore.js`), import(`${base}/firebase-auth.js`),
   ]);
   const app = initializeApp(config);
+  const ac = appCheckOptions(appCheck);
+  if (ac) {
+    // Firestore・Auth より先に初期化する
+    const m = await import(`${base}/firebase-app-check.js`);
+    const Provider = ac.provider === 'recaptcha-v3' ? m.ReCaptchaV3Provider : m.ReCaptchaEnterpriseProvider;
+    m.initializeAppCheck(app, { provider: new Provider(ac.siteKey), isTokenAutoRefreshEnabled: true });
+  }
   return new FirestoreBackend({ db: fs.getFirestore(app), auth: au.getAuth(app), fs, au });
+}
+
+// App Check 設定の検査（不正な設定では有効化しない）
+export function appCheckOptions(appCheck) {
+  if (!appCheck || !appCheck.siteKey) return null;
+  if (!['recaptcha-enterprise', 'recaptcha-v3'].includes(appCheck.provider)) throw new Error('App Check の provider が不正です');
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(appCheck.siteKey)) throw new Error('App Check の siteKey が不正です');
+  return { provider: appCheck.provider, siteKey: appCheck.siteKey };
 }

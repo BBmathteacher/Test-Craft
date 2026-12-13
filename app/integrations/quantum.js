@@ -1,6 +1,6 @@
 // BB QUANTUM 連携：問題の解析後、教員が確認している間にバックグラウンドで模範解答・検算・類題を準備する。
 //  local … ブラウザ内の代替エンジン（quantum-lite、Web Worker で実行、外部送信なし）
-//  http  … QUANTUM の Test Craft API（docs/INTEGRATION-QUANTUM.md の契約。QUANTUM 側は未実装）
+//  http  … QUANTUM 本体の Test Craft API（docs/INTEGRATION-QUANTUM.md の契約。実環境での接続は未検証）
 // 原題の模範解答・検算（優先度0）を先に処理し、類題（優先度1）は後から処理する。
 import { JobQueue, newJob, acceptJobResult } from '../core/revision.js';
 import { runJob } from '../core/quantum-lite.js';
@@ -9,7 +9,7 @@ export class QuantumRunner {
   constructor(cfg, { onResult, onState }) {
     this.mode = cfg.quantum.mode === 'http' && cfg.quantum.endpoint ? 'http' : 'local';
     this.endpoint = cfg.quantum.endpoint;
-    this.label = this.mode === 'http' ? 'QUANTUM 実接続（未検証）' : 'QUANTUM 未接続：ローカル代替エンジン';
+    this.label = this.mode === 'http' ? 'QUANTUM 本体（実接続・未検証）' : 'QUANTUM 未接続：代替エンジン（ブラウザ内）';
     this.queue = new JobQueue();
     this.onResult = onResult; this.onState = onState || (() => {});
     this.running = false;
@@ -34,7 +34,7 @@ export class QuantumRunner {
   async exec(job, problem) {
     if (this.mode === 'http') {
       const r = await fetch(this.endpoint.replace(/\/$/, '') + '/api/testcraft/v1/jobs', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': job.jobId },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': job.jobId, Authorization: 'Bearer ' + (sessionStorage.getItem('tc-quantum-token') || '') },
         // 送るのは問題文・数式・ID のみ（生徒情報なし）
         body: JSON.stringify({ schema: 'testcraft-quantum-v1', jobId: job.jobId, problemId: job.problemId, revisionId: job.revisionId, kind: job.kind, text: problem.text, math: problem.math }),
       });
@@ -56,16 +56,19 @@ export class QuantumRunner {
         this.onState(this.status());
         const problem = this.lookup(job.problemId);
         if (!problem) { job.status = 'cancelled'; continue; }
+        let result;
         try {
-          const result = await this.exec(job, problem);
-          const current = this.lookup(job.problemId);
-          const ok = current && acceptJobResult(current, job, result);
+          result = await this.exec(job, problem);
           job.status = 'done';
-          if (ok?.accepted) this.onResult(job, result);
         } catch (e) {
           job.status = 'failed'; job.error = String(e.message || e);
-          this.onResult(job, { status: 'error', jobId: job.jobId, problemId: job.problemId, revisionId: job.revisionId, reason: job.error, variants: [] });
+          result = { status: 'error', jobId: job.jobId, problemId: job.problemId, revisionId: job.revisionId, reason: job.error, variants: [] };
         }
+        // 実行中に問題文が修正された場合、遅れて届いた結果（失敗の通知も含む）は捨てる
+        const current = this.lookup(job.problemId);
+        const verdict = current ? acceptJobResult(current, job, result) : { accepted: false, reason: 'problem-removed' };
+        if (verdict.accepted) this.onResult(job, result);
+        else { job.discarded = verdict.reason; this.discarded = (this.discarded || 0) + 1; }
         this.onState(this.status());
       }
     } finally { this.running = false; }

@@ -20,7 +20,7 @@ ctx.refreshProfile = async () => { ctx.profile = await ctx.repo.profile(); retur
 async function boot() {
   $('#ver').textContent = 'Ver.' + cfg.version;
   try {
-    ctx.backend = cfg.firebase ? await loadFirebase(cfg.firebase) : new LocalBackend();
+    ctx.backend = cfg.firebase ? await loadFirebase(cfg.firebase, undefined, cfg.appCheck) : new LocalBackend();
   } catch {
     ctx.render('<div class="card"><h2>接続できません</h2><p>通信を確認して再読み込みしてください。</p></div>');
     return;

@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "app": "Test Craft",
   "repository": "BBmathteacher/Test-Craft",
-  "version": "1.0.0-rc.1（開発ブランチ。公開中は 0.8）",
+  "version": "1.0.0-rc.2（開発ブランチ。公開中は 0.8）",
   "stage": "開発中",
   "publicUrl": "https://bbmathteacher.github.io/Test-Craft/",
-  "updatedAt": "2026-12-13T16:30:00+09:00",
+  "updatedAt": "2026-12-13T19:30:00+09:00",
   "features": [
     {
       "id": "v08-create",
@@ -67,8 +67,8 @@
       "implemented": true,
       "verified": false,
       "released": false,
-      "state": "モック（実接続は未検証・SPECTRA 側の対応待ち）",
-      "evidence": "app/integrations/spectra.js、docs/INTEGRATION-SPECTRA.md"
+      "state": "実接続コードあり・未検証（SPECTRA 側の連携 API はレビュー中）。MOCK・手入力と画面で区別",
+      "evidence": "app/integrations/spectra.js・engines.js、docs/INTEGRATION-SPECTRA.md"
     },
     {
       "id": "quantum",
@@ -76,8 +76,8 @@
       "implemented": true,
       "verified": false,
       "released": false,
-      "state": "ローカル代替エンジンで実装済み。QUANTUM 実接続は未実装",
-      "evidence": "app/core/quantum-lite.js・revision.js、docs/INTEGRATION-QUANTUM.md。単体テスト合格"
+      "state": "ローカル代替エンジンで実装済み。QUANTUM 本体の連携 API はレビュー中（実接続は未検証）。実エンジン・代替を画面で区別",
+      "evidence": "app/core/quantum-lite.js・app/integrations/quantum.js・engines.js、tests/unit/invalidation.test.mjs、docs/INTEGRATION-QUANTUM.md"
     },
     {
       "id": "answer-format",
@@ -112,7 +112,7 @@
       "implemented": true,
       "verified": false,
       "released": false,
-      "state": "実験機能・実機検証待ち",
+      "state": "実験機能・実機検証待ち。rc.2 で開始の鍵片（時刻で解放）を追加",
       "evidence": "app/core/exam-session.js・codes.js。tests/e2e/secure.test.mjs 6件合格（Chromium のみ）。docs/SECURE-MODE.md"
     },
     {
@@ -126,12 +126,48 @@
     },
     {
       "id": "load",
-      "title": "生徒100人の一斉受験・提出の負荷試験",
+      "title": "生徒100人の負荷試験（通常・本番環境モード・重複再送・返却・再テスト配信）",
       "implemented": true,
       "verified": false,
       "released": false,
       "state": "エミュレータで実施（本番未計測）",
-      "evidence": "tests/load/submit-100.test.mjs、docs/CAPACITY.md"
+      "evidence": "tests/load/submit-100.test.mjs・secure-100.test.mjs、docs/CAPACITY.md"
+    },
+    {
+      "id": "key-release",
+      "title": "本番環境モード：開始の鍵片を受験開始時刻まで配らない（6桁コードの総当たり対策）",
+      "implemented": true,
+      "verified": false,
+      "released": false,
+      "state": "実装済み（エミュレータ・Chromium で検証）・実機検証待ち",
+      "evidence": "app/core/codes.js・firestore.rules・app/data/repo.js、docs/START-CODE-OPTIONS.md、tests/rules・tests/load/secure-100.test.mjs"
+    },
+    {
+      "id": "engines",
+      "title": "実エンジン・代替エンジン・モック・手入力の区別（画面・配信記録）",
+      "implemented": true,
+      "verified": false,
+      "released": false,
+      "state": "実装済み",
+      "evidence": "app/integrations/engines.js、連携設定画面 #/t/engines"
+    },
+    {
+      "id": "invalidation",
+      "title": "問題修正時の旧生成結果の無効化（遅れて届く結果・失敗通知の破棄を含む）",
+      "implemented": true,
+      "verified": false,
+      "released": false,
+      "state": "実装済み（単体テストで検証）",
+      "evidence": "app/core/revision.js・app/integrations/quantum.js、tests/unit/invalidation.test.mjs"
+    },
+    {
+      "id": "app-check",
+      "title": "App Check の導入準備",
+      "implemented": true,
+      "verified": false,
+      "released": false,
+      "state": "準備のみ（サイトキー未設定のため無効）",
+      "evidence": "app/config.js・app/data/backend-firestore.js、docs/SECURITY.md"
     }
   ],
   "tasks": [
@@ -149,25 +185,25 @@
     },
     {
       "id": "device-test",
-      "title": "本番環境モードの実機検証（iPad・Chromebook・Android/iPhone）",
+      "title": "本番環境モードの実機検証（iPad 手順書：docs/IPAD-VERIFICATION.md。Chromebook・Android/iPhone）",
       "status": "未着手",
       "priority": "高"
     },
     {
       "id": "spectra-link",
-      "title": "SPECTRA 実接続（Test Craft 用トークン・CORS）",
-      "status": "未着手",
+      "title": "SPECTRA 実接続（連携 API のレビュー・配置・トークン発行・接続確認）",
+      "status": "開発中",
       "priority": "中"
     },
     {
       "id": "quantum-api",
-      "title": "QUANTUM に testcraft-quantum-v1 API を追加",
-      "status": "未着手",
+      "title": "QUANTUM 連携 API のレビュー・配置・トークン発行・接続確認",
+      "status": "開発中",
       "priority": "中"
     },
     {
       "id": "worker-host",
-      "title": "採点ワーカーの実行場所と定期実行の決定",
+      "title": "採点ワーカーの実行場所と定期実行の決定（サービスアカウント鍵を作らない方式を推奨）",
       "status": "未着手",
       "priority": "中"
     },
@@ -200,15 +236,21 @@
       "title": "カメラ撮影・公開 CDN からの pdf.js 読み込みの実機確認",
       "status": "未着手",
       "priority": "中"
+    },
+    {
+      "id": "app-check-enable",
+      "title": "App Check のサイトキー設定と、指標確認後の強制（専用 Firebase 作成後・管理者承認）",
+      "status": "未着手",
+      "priority": "中"
     }
   ],
   "bugs": [],
   "tests": {
-    "lastRunAt": "2026-12-13T16:20:00+09:00",
-    "passed": 55,
+    "lastRunAt": "2026-12-13T19:20:00+09:00",
+    "passed": 67,
     "failed": 0,
     "skipped": 0,
-    "source": "単体19・Rules/業務/ワーカー/負荷15（Firestore エミュレータ）・ブラウザ通し21（Playwright Chromium）。CI：.github/workflows/ci.yml"
+    "source": "単体29・Rules/業務/ワーカー15・負荷2（Firestore エミュレータ）・ブラウザ通し21（Playwright Chromium）。CI：.github/workflows/ci.yml"
   },
   "deploy": {
     "status": "success",
@@ -225,12 +267,12 @@
     {
       "app": "BB SPECTRA",
       "status": "in-progress",
-      "kind": "問題画像の解析。Test Craft 側はモックと実接続コード（未検証）"
+      "kind": "問題画像の解析。連携 API はレビュー中。Test Craft 側はモック・実接続コード（未検証）"
     },
     {
       "app": "BB QUANTUM",
-      "status": "planned",
-      "kind": "模範解答・検算・類題の API（契約 testcraft-quantum-v1）。現在はローカル代替エンジン"
+      "status": "in-progress",
+      "kind": "模範解答・検算・類題の API（契約 testcraft-quantum-v1）。連携 API はレビュー中。未接続時はローカル代替エンジン"
     },
     {
       "app": "Math Practice",
@@ -260,11 +302,12 @@
   },
   "securityAudit": {
     "doc": "docs/SECURITY.md",
-    "rulesTests": 11,
+    "rulesTests": 12,
     "openItems": [
       "本番 Firebase 未作成",
-      "App Check 未導入",
-      "採点ワーカーの鍵管理"
+      "App Check は準備のみ（未設定）",
+      "採点ワーカーの実行場所（鍵を作らない方式を推奨）",
+      "開始の鍵片：本番 Firestore での request.time の挙動を実機で確認"
     ]
   }
 }

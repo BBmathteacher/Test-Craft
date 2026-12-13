@@ -44,22 +44,35 @@
 - 生徒の端末にあるのは次の2つだけ。
   - 開始コードで暗号化したパッケージ（PBKDF2 40万回＋AES-GCM）
   - 解除コードの検証用ハッシュ（PBKDF2 15万回・48枠）
-- 限界（[SECURE-MODE.md](SECURE-MODE.md) に詳細）：6桁のコードは、端末を解析して高性能な計算機で総当たりすれば破られる。事前取得の開始時刻は、受験の直前に設定すること。
+- rc.2 から、パッケージの鍵は「開始コード＋128ビットの鍵片」から作る（既定）。鍵片は Rules が受験開始時刻まで生徒に渡さないため、開始前の総当たりはできない（[START-CODE-OPTIONS.md](START-CODE-OPTIONS.md)）。
+- 鍵片を使わない設定（通信なしで開始する教室向け）では、6桁のコードは端末を解析して高性能な計算機で総当たりすれば破られる。事前取得の開始時刻は受験の直前に設定すること（[SECURE-MODE.md](SECURE-MODE.md)）。
 
 ## 画面の安全対策
 
 - 表示する文字は `esc()` でエスケープする。数式は独自のレンダラで描画し、HTML をそのまま入れない。
 - CSV の各セルに数式注入対策を入れている（`=`・`+`・`-`・`@` で始まる値の先頭に `'` を付ける）。
-- SPECTRA の接続トークンは教員が入力し、`sessionStorage` にだけ保持する（タブを閉じると消える）。リポジトリにはトークンを置かない。
+- SPECTRA・QUANTUM の接続トークンは教員が「連携設定」で入力し、`sessionStorage` にだけ保持する（タブを閉じると消える）。接続先は https のみ。リポジトリにはトークンを置かない。
+- 実エンジン・代替エンジン・モック・手入力を画面と配信記録で区別する（`app/integrations/engines.js`）。
+
+## App Check（導入準備のみ・rc.2）
+
+- `app/config.js` の `appCheck: { provider: 'recaptcha-enterprise', siteKey: null }`。`siteKey` が null の間は何もしない。
+- `siteKey` を設定すると、Firestore と Auth より先に `initializeAppCheck` を呼ぶ（`app/data/backend-firestore.js` の `loadFirebase`）。provider とキーの形式を検査し、不正なら有効にしない。
+- 導入の順序（管理者承認後）：
+  1. 専用の Firebase プロジェクトでアプリを登録し、reCAPTCHA のサイトキーを作る（費用・無料枠は導入時に確認する）。
+  2. `siteKey` を設定して公開し、Firebase コンソールの App Check 指標で「確認済みの要求」の割合を数日見る（この間は**強制しない**）。
+  3. 割合が十分になってから、Firestore の App Check を強制する。
+- App Check は Rules の代わりではない。正答・他人の答案の保護は Rules で行う。
+- 自動テスト・エミュレータでは App Check を使わない（デバッグトークンもリポジトリに置かない）。
 
 ## 確認済みの課題・未解決事項
 
 | 項目 | 状態 |
 |---|---|
 | Firebase 本番プロジェクト未作成。`app/config.js` の `firebase` は null（デモ動作） | 管理者承認待ち |
-| App Check 未導入（API キーは公開前提。Rules で保護） | 本番接続時に検討 |
+| App Check：準備済み（サイトキー未設定のため無効） | 専用 Firebase の作成後に管理者が設定 |
 | 画像を Firestore に保存する方針（Storage は Blaze が必要） | 管理者確認待ち |
 | 保存期間・自動削除 | 未確定のため無効 |
-| SPECTRA 実接続：Test Craft 用の教員スコープのトークン、CORS がない | SPECTRA 側の対応が必要（INTEGRATION-SPECTRA.md） |
-| 採点ワーカーの実行場所（サービスアカウント鍵の管理） | 管理者確認待ち。鍵はリポジトリに置かない（`.gitignore` 済み） |
+| SPECTRA・QUANTUM 実接続：各サービス側の連携 API は別途レビュー中 | 配置・トークン発行・実接続の確認は管理者承認待ち |
+| 採点ワーカーの実行場所 | 管理者確認待ち。サービスアカウント鍵を作らない方式（接続されたサービスアカウント・Workload Identity 連携）を推奨。鍵はリポジトリに置かない（`.gitignore` 済み） |
 | Rules の `get()` 呼び出しも読み取り回数に数えられる | CAPACITY.md の推計に含めた |
