@@ -40,10 +40,26 @@ export function verifyChain(state) {
   return { ok: true, brokenAt: null };
 }
 
-export function createSession({ examId, attemptId, mode = MODES.NORMAL, durationMs, questionIds, deadlineWall = null }) {
+// 停止中の制限時間の扱い（本番環境モード）
+//  pause … 停止中は時間を止める（既定。誤検知で生徒が不利にならない）
+//  run   … 停止中も時間を進める（停止を繰り返して時間を延ばすことができない）
+//  cap   … 停止の合計が capMs までは止め、それを超えた分は進める（両者の折衷）
+// 通常モードは受付終了（deadlineWall）で必ず終わる。本番環境モードはサーバー側の提出期限（uploadUntil）を過ぎた答案を Rules が拒否する。
+export const PAUSE_POLICIES = {
+  pause: '停止中は時間を止める（推奨）',
+  run: '停止中も時間を進める',
+  cap: '停止の合計が上限までは止め、超えた分は進める',
+};
+export function normalizePause(p) {
+  const policy = p && PAUSE_POLICIES[p.policy] ? p.policy : 'pause';
+  const capMs = policy === 'cap' ? Math.max(0, Math.min(30 * 60000, Number(p.capMs) || 180000)) : null;
+  return { policy, capMs };
+}
+
+export function createSession({ examId, attemptId, mode = MODES.NORMAL, durationMs, questionIds, deadlineWall = null, pause = null }) {
   if (!(durationMs > 0)) throw new Error('制限時間が不正です');
   return {
-    v: 1, examId, attemptId, mode, durationMs, deadlineWall,
+    v: 1, examId, attemptId, mode, durationMs, deadlineWall, pause: normalizePause(pause),
     status: 'ready', activeMs: 0, lockedMs: 0,
     lastWall: null, lastMono: null, boot: null,
     answers: Object.fromEntries(questionIds.map((id) => [id, {}])),
@@ -67,7 +83,19 @@ export function remainingMs(state, clock) {
   return Math.max(0, r);
 }
 
-// 経過時間の更新。停止中は時間を進めない
+// 停止中の経過時間を計上する（方式に応じて、制限時間からも差し引く）
+function addLocked(state, dm) {
+  const p = state.pause || { policy: 'pause' };
+  const before = state.lockedMs;
+  state.lockedMs += dm;
+  if (p.policy === 'run') state.activeMs += dm;
+  else if (p.policy === 'cap') state.activeMs += Math.max(0, state.lockedMs - p.capMs) - Math.max(0, before - p.capMs);
+}
+function checkTimeout(state, clock) {
+  if ((state.status === 'running' || state.status === 'locked') && remainingMs(state, clock) <= 0) finalize(state, clock, 'timeout');
+}
+
+// 経過時間の更新。停止中の扱いは state.pause による
 export function tick(state, clock) {
   if (state.status !== 'running' && state.status !== 'locked') return state;
   if (clock.boot !== state.boot) return resume(state, clock);
@@ -75,9 +103,9 @@ export function tick(state, clock) {
   const dw = clock.wall - state.lastWall;
   state.lastWall = clock.wall; state.lastMono = clock.mono;
   if (state.status === 'running') state.activeMs += Math.max(0, dm);
-  else state.lockedMs += Math.max(0, dm);
+  else addLocked(state, Math.max(0, dm));
   if (Math.abs(dw - dm) > CLOCK_JUMP_MS) report(state, clock, 'clock-jump', { wallDelta: Math.round(dw), monoDelta: Math.round(dm) });
-  if (state.status === 'running' && remainingMs(state, clock) <= 0) finalize(state, clock, 'timeout');
+  checkTimeout(state, clock);
   return state;
 }
 
@@ -85,10 +113,10 @@ export function tick(state, clock) {
 export function resume(state, clock) {
   if (state.status !== 'running' && state.status !== 'locked') { state.boot = clock.boot; return state; }
   const gap = Math.max(0, clock.wall - (state.lastWall ?? clock.wall));
-  if (state.status === 'running') state.activeMs += gap; else state.lockedMs += gap;
+  if (state.status === 'running') state.activeMs += gap; else addLocked(state, gap);
   state.boot = clock.boot; state.lastWall = clock.wall; state.lastMono = clock.mono;
   report(state, clock, 'reload', { gapMs: Math.round(gap) });
-  if (state.status === 'running' && remainingMs(state, clock) <= 0) finalize(state, clock, 'timeout');
+  checkTimeout(state, clock);
   return state;
 }
 
@@ -96,7 +124,7 @@ export function resume(state, clock) {
 function accrue(state, clock) {
   if (clock.boot !== state.boot || state.lastMono == null) return;
   const dm = Math.max(0, clock.mono - state.lastMono);
-  if (state.status === 'running') state.activeMs += dm; else if (state.status === 'locked') state.lockedMs += dm;
+  if (state.status === 'running') state.activeMs += dm; else if (state.status === 'locked') addLocked(state, dm);
   state.lastWall = clock.wall; state.lastMono = clock.mono;
 }
 

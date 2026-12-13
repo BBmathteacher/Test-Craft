@@ -10,6 +10,7 @@ import { MathUnsupported } from '../core/math-expr.js';
 import { digest, randomId } from '../core/hash.js';
 import { sealPackage, buildUnlockVerifiers, randomDigits, newShare } from '../core/codes.js';
 import { SPARE_RULES } from '../core/retest.js';
+import { PAUSE_POLICIES, normalizePause } from '../core/exam-session.js';
 import { engineBadge, provenance, provenanceWarnings } from '../integrations/engines.js';
 
 export const STEPS = ['テスト作成', 'ファイル選択・撮影', 'トリミング', 'SPECTRA解析', '原画像と比較', '生徒画面の確認', '模範解答・解答欄', '配点・順序・時間', '最終承認', '配信'];
@@ -415,7 +416,9 @@ function step7(el) {
     <label>受付終了<input id="ca" type="datetime-local" value="${toLocalInput(ws.closesAt)}"></label>
     ${ws.mode === 'secure' ? `<label>事前取得の開始<input id="pa" type="datetime-local" value="${toLocalInput(ws.packageOpenAt)}"></label>
       <label>オフライン答案の提出期限<input id="ua" type="datetime-local" value="${toLocalInput(ws.uploadUntil)}"></label>
-      <label class="inline"><input type="checkbox" id="kr" ${ws.keyRelease !== 'none' ? 'checked' : ''}> 開始の鍵を受験開始時刻まで配らない（推奨）</label>` : ''}
+      <label class="inline"><input type="checkbox" id="kr" ${ws.keyRelease !== 'none' ? 'checked' : ''}> 開始の鍵を受験開始時刻まで配らない（推奨）</label>
+      <label>停止中の制限時間<select id="pp">${Object.entries(PAUSE_POLICIES).map(([k, v]) => `<option value="${k}" ${(ws.pause?.policy || 'pause') === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
+      <label ${ws.pause?.policy === 'cap' ? '' : 'hidden'} id="ppcapl">停止を止めておく上限（分）<input id="ppcap" type="number" min="0" max="30" value="${Math.round((ws.pause?.capMs ?? 180000) / 60000)}"></label>` : ''}
     <label>予備類題の使用条件<select id="spare">${Object.entries(SPARE_RULES).map(([k, v]) => `<option value="${k}" ${ws.spareRule === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label></div>
     ${ws.mode === 'secure' ? '<p class="notice">本番環境モードは実機検証前の実験機能です。問題は開始コードで暗号化して事前に配りますが、端末を解析できる生徒に対して完全な秘匿はできません。事前取得の開始は受験の直前にしてください。</p>' : ''}</div>`;
   const mv = (i, d) => { const a = ws.problems; [a[i], a[i + d]] = [a[i + d], a[i]]; changed(); step7(el); };
@@ -427,6 +430,11 @@ function step7(el) {
   el.querySelector('#spare').onchange = (e) => { ws.spareRule = e.target.value; changed(); };
   const pa = el.querySelector('#pa'); if (pa) pa.onchange = (e) => { ws.packageOpenAt = fromLocalInput(e.target.value); changed(); };
   const ua = el.querySelector('#ua'); if (ua) ua.onchange = (e) => { ws.uploadUntil = fromLocalInput(e.target.value); changed(); };
+  const pp = el.querySelector('#pp');
+  if (pp) {
+    pp.onchange = (e) => { ws.pause = normalizePause({ ...ws.pause, policy: e.target.value }); el.querySelector('#ppcapl').hidden = ws.pause.policy !== 'cap'; changed(); };
+    el.querySelector('#ppcap').onchange = (e) => { ws.pause = normalizePause({ policy: 'cap', capMs: Number(e.target.value) * 60000 }); changed(); };
+  }
   const kr = el.querySelector('#kr'); if (kr) kr.onchange = (e) => { ws.keyRelease = e.target.checked ? 'time' : 'none'; changed(); };
 }
 
@@ -491,7 +499,7 @@ async function publish() {
   if (ws.mode === 'secure') {
     const startCode = randomDigits(6);
     const unlockSecret = randomId('', 24);
-    const payload = { examId, title: ws.title, minutes: ws.minutes, questions: questions.map((q) => ({ ...q, figureData: q.figure ? assets[q.figure].data : null })) };
+    const payload = { examId, title: ws.title, minutes: ws.minutes, pause: normalizePause(ws.pause), questions: questions.map((q) => ({ ...q, figureData: q.figure ? assets[q.figure].data : null })) };
     // 既定：開始の鍵（鍵片）は受験開始時刻まで配らない。事前取得した問題を総当たりで開けないようにする
     const share = ws.keyRelease === 'none' ? null : newShare();
     exam.package = { sealed: await sealPackage(payload, startCode, { share }), unlock: await buildUnlockVerifiers(unlockSecret, examId) };

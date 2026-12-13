@@ -4,6 +4,7 @@ import { mathHtml, templateHtml } from './math-view.js';
 import { examSummary } from '../core/stats.js';
 import { retestCandidates, SPARE_RULES } from '../core/retest.js';
 import { unlockCodeFor, UNLOCK_SLOTS } from '../core/codes.js';
+import { EVENT_LABELS } from '../core/exam-session.js';
 import { examStatusBadge } from './teacher.js';
 
 export async function list(ctx) {
@@ -136,8 +137,8 @@ async function toggleDetail(ctx, d, uid, label) {
         ${r?.reasons?.length ? `<p class="small" style="color:var(--warn)">${r.reasons.map(esc).join('、')}</p>` : ''}
         ${res ? `<div class="row"><button class="btn small ghost" data-edit="${esc(q.id)}" data-max="${r?.max ?? q.points}">得点を修正</button></div>` : ''}</div>`;
     }).join('')}
-    ${att?.submission?.locks?.length ? `<h3>本番環境モードの記録</h3><ul class="small">${att.submission.locks.map((l) => `<li>${esc(l.reason)}：${fmtTime(l.at)}（${l.unlockedAt ? '解除 ' + fmtTime(l.unlockedAt) : '未解除のまま確定'}・誤入力 ${l.fails} 回）</li>`).join('')}</ul>
-      <p class="small muted">停止の記録は確認の材料です。自動で減点・0点にはしません。</p>` : ''}
+    ${att?.submission?.locks?.length ? `<h3>本番環境モードの記録</h3><ul class="small">${att.submission.locks.map((l) => `<li>${esc(EVENT_LABELS[l.reason] || l.reason)}：${fmtTime(l.at)}（${l.unlockedAt ? '解除 ' + fmtTime(l.unlockedAt) : '未解除のまま確定'}・誤入力 ${l.fails} 回）</li>`).join('')}</ul>
+      <p class="small muted">停止の記録は確認の材料です。自動で減点・0点にはしません。時刻は生徒端末の時計によるため、端末時刻が変更された場合は前後することがあります。</p>` : ''}
     ${edits.length ? `<h3>得点修正の履歴</h3><ul class="small">${edits.sort((a, b) => a.at - b.at).map((e) => `<li>${fmtTime(e.at)} 第${questions.findIndex((q) => q.id === e.questionId) + 1}問 ${e.from ?? '—'} → ${e.to}：${esc(e.reason)}</li>`).join('')}</ul>` : ''}</div>`;
   row.querySelectorAll('[data-edit]').forEach((b) => b.onclick = async () => {
     const v = await promptDialog(`新しい得点（0〜${b.dataset.max}）`, { inputmode: 'numeric' });

@@ -262,7 +262,7 @@ function runExam(ctx, { e, sess, key, questions, onSaveRemote, onSubmit, unlockS
     const div = document.createElement('div');
     div.className = 'lockscreen';
     div.innerHTML = `<div class="card center" role="alertdialog" aria-labelledby="lk"><h2 id="lk">受験を一時停止しました</h2><p>手を挙げて先生を呼んでください。先生に次の番号を伝えます。</p>
-      <p class="slot">${String(l.slot).padStart(2, '0')}</p><p class="small muted">理由：${esc(S.EVENT_LABELS[l.reason] || l.reason)}。停止中は残り時間が減りません。</p>
+      <p class="slot">${String(l.slot).padStart(2, '0')}</p><p class="small muted">理由：${esc(S.EVENT_LABELS[l.reason] || l.reason)}。${({ run: '停止中も残り時間は減ります。', cap: `停止の合計が ${Math.round((sess.pause?.capMs || 0) / 60000)} 分までは残り時間が減りません。` })[sess.pause?.policy] || '停止中は残り時間が減りません。'}</p>
       <label>解除コード（先生が入力）<input id="uc" inputmode="numeric" maxlength="6" autocomplete="off" style="text-align:center;font-size:24px"></label>
       <div class="row end" style="margin-top:8px"><button class="btn ghost" id="fin">このまま解答を確定する</button><button class="btn" id="ub">解除</button></div><p id="um" class="small"></p></div>`;
     document.body.append(div);
@@ -331,7 +331,7 @@ async function secureExam(ctx, e, key, sess) {
     let payload;
     try { payload = await openPackage(pkg.package.sealed, ctx.app.querySelector('#sc').value.trim(), pkg.share || null); }
     catch (err) { ev.target.disabled = false; ev.target.textContent = '開始'; return toast(err.message, 'ng'); }
-    const s = S.createSession({ examId: pkg.examId, attemptId: randomId('a', 8), mode: 'secure', durationMs: payload.minutes * 60000, questionIds: payload.questions.map((q) => q.id) });
+    const s = S.createSession({ examId: pkg.examId, attemptId: randomId('a', 8), mode: 'secure', durationMs: payload.minutes * 60000, questionIds: payload.questions.map((q) => q.id), pause: payload.pause || null });
     s.title = payload.title; s.questions = payload.questions; s.unlock = pkg.package.unlock; s.startedOnline = navigator.onLine;
     S.start(s, clock());
     if (navigator.onLine) S.report(s, clock(), 'online-at-start'); // 記録のみ（開始直後に停止させない）

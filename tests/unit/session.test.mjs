@@ -118,3 +118,50 @@ test('開始の鍵片：鍵片なしでは正しい開始コードでも開け�
   assert.equal(plain.keyRelease, 'none');
   assert.deepEqual((await openPackage(plain, code)).questions, []);
 });
+
+test('停止中の制限時間：止める・進める・上限まで止める（3方式）', () => {
+  const run = (pause) => {
+    const c = { wall: 0, mono: 0, boot: 'b1' };
+    const at = (ms) => ({ wall: ms, mono: ms, boot: 'b1' });
+    const st = S.start(S.createSession({ examId: 'e', attemptId: 'a', mode: 'secure', durationMs: 10 * 60000, questionIds: ['q1'], pause }), c);
+    S.tick(st, at(60000));                      // 1分解答
+    S.report(st, at(60000), 'hidden');          // 画面離脱で停止
+    assert.equal(st.status, 'locked');
+    S.tick(st, at(60000 + 5 * 60000));          // 5分停止
+    return st;
+  };
+  const p = run({ policy: 'pause' });
+  assert.equal(S.remainingMs(p), 9 * 60000, '止める：停止中は減らない');
+  const r = run({ policy: 'run' });
+  assert.equal(S.remainingMs(r), 4 * 60000, '進める：停止中も減る');
+  const k = run({ policy: 'cap', capMs: 3 * 60000 });
+  assert.equal(S.remainingMs(k), 7 * 60000, '上限3分：超えた2分だけ減る');
+  // 進める方式では、停止中に時間切れになると停止のまま確定（自動で0点にはしない。記録は残る）
+  const c0 = { wall: 0, mono: 0, boot: 'b' };
+  const st = S.start(S.createSession({ examId: 'e', attemptId: 'a', mode: 'secure', durationMs: 60000, questionIds: ['q1'], pause: { policy: 'run' } }), c0);
+  S.report(st, { wall: 1000, mono: 1000, boot: 'b' }, 'hidden');
+  S.tick(st, { wall: 120000, mono: 120000, boot: 'b' });
+  assert.equal(st.status, 'finalized'); assert.equal(st.finalReason, 'timeout');
+  assert.equal(st.events.find((e) => e.type === 'finalize').detail?.locked ?? true, true);
+  // 不正な指定は既定（止める）に戻す
+  assert.deepEqual(S.normalizePause({ policy: 'x' }), { policy: 'pause', capMs: null });
+  assert.equal(S.normalizePause({ policy: 'cap', capMs: 999 * 60000 }).capMs, 30 * 60000);
+});
+
+test('再起動・時刻変更：本番環境モードは停止し、解答は消えない。確定後は変更できない', () => {
+  const st = S.start(S.createSession({ examId: 'e', attemptId: 'a', mode: 'secure', durationMs: 600000, questionIds: ['q1'] }), { wall: 0, mono: 0, boot: 'b1' });
+  S.setCell(st, { wall: 1000, mono: 1000, boot: 'b1' }, 'q1', 'ア', '5');
+  // 端末の時計を1時間進める（単調時計は1秒）
+  S.tick(st, { wall: 3600000 + 2000, mono: 2000, boot: 'b1' });
+  assert.equal(st.status, 'locked'); assert.equal(st.locks.at(-1).reason, 'clock-jump');
+  // ブラウザの再起動（boot が変わる）
+  const st2 = JSON.parse(JSON.stringify(st));
+  S.tick(st2, { wall: 3600000 + 5000, mono: 10, boot: 'b2' });
+  assert.equal(st2.answers.q1['ア'], '5', '再起動後も解答が残る');
+  assert.ok(st2.events.some((e) => e.type === 'reload'));
+  st2.status = 'running';
+  S.finalize(st2, { wall: 3600000 + 6000, mono: 20, boot: 'b2' });
+  assert.throws(() => S.setCell(st2, { wall: 3600000 + 7000, mono: 30, boot: 'b2' }, 'q1', 'ア', '9'), /解答できません/);
+  assert.equal(st2.answers.q1['ア'], '5', '確定後は変更できない');
+  assert.equal(S.verifyChain(st2).ok, true);
+});
