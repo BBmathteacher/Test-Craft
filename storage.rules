@@ -1,0 +1,10 @@
+rules_version = '2';
+// TEST CRAFT は Cloud Storage を使いません（画像は圧縮して Firestore に保存）。
+// 新規の Storage バケットは従量課金プランが必要なため（要管理者確認）、誤って有効化しても読み書きできないよう全拒否にします。
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
