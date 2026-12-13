@@ -23,6 +23,8 @@ jobs:
       - run: npm install --no-audit --no-fund
       - name: 構文チェック
         run: for f in $(git ls-files '*.js' '*.mjs'); do node --check "$f"; done
+      - name: Service Worker の保存一覧が最新か
+        run: npm run check:sw
       - name: 単体テスト
         run: npm test
       - name: Rules・業務処理・採点ワーカー（エミュレータ）
@@ -33,5 +35,5 @@ jobs:
         run: |
           npx playwright install --with-deps chromium
           npm run test:e2e
-      - name: ブラウザ × Firebase エミュレータ（Google 認証・教員承認・権限）
+      - name: ブラウザ × Firebase エミュレータ（Google 認証・教員承認・権限・オフライン再起動）
         run: npm run test:emulator

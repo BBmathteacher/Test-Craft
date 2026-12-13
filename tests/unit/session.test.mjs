@@ -165,3 +165,53 @@ test('再起動・時刻変更：本番環境モードは停止し、解答は�
   assert.equal(st2.answers.q1['ア'], '5', '確定後は変更できない');
   assert.equal(S.verifyChain(st2).ok, true);
 });
+
+test('rc.4 オフライン再起動：停止・教員の確認事項、閉じていた間の時間、端末時刻の巻き戻し', () => {
+  const s = mk();
+  S.setCell(s, clockAt(2000, 1000), 'q1', 'ア', '5');
+  // 60 秒閉じていて、通信のない状態で再起動
+  S.resume(s, clockAt(62000, 10, 'b2'), { offline: true, appVersion: '1.0.0-rc.4' });
+  assert.equal(s.status, 'locked');
+  assert.equal(S.currentLock(s).reason, 'offline-restart');
+  const ev = s.events.find((e) => e.type === 'offline-restart');
+  assert.equal(ev.detail.gapMs, 61000); // 最後に時刻を記録した開始時点（1000）から
+  assert.equal(ev.detail.appVersion, '1.0.0-rc.4');
+  assert.ok(S.reviewNotes(s).some((n) => n.severity === 'review' && /通信のない状態での再起動/.test(n.text)));
+  // 通信がある状態の再起動は従来どおり reload
+  const t = mk();
+  S.resume(t, clockAt(5000, 10, 'b2'));
+  assert.equal(S.currentLock(t).reason, 'reload');
+  // 端末時刻を戻して再起動：時刻の変更として記録し、閉じていた間を数えない
+  const u = mk();
+  S.tick(u, clockAt(61000, 60000));
+  const active = u.activeMs;
+  S.resume(u, clockAt(1000, 5, 'b3'), { offline: true });
+  assert.ok(u.events.some((e) => e.type === 'clock-jump' && e.detail.onRestart));
+  assert.equal(u.activeMs, active);
+});
+
+test('rc.4 確定後・提出後に端末から消す情報、答案と記録の照合', () => {
+  const s = mk();
+  s.questions = [{ id: 'q1' }]; s.unlock = { slots: [] };
+  S.setCell(s, clockAt(2000, 1000), 'q1', 'ア', '5');
+  S.dropSecrets(s);
+  assert.ok(s.unlock && s.questions, '受験中は残す（再起動後の解除・表示に必要）');
+  assert.equal(S.answersMatchChain(s), true);
+  S.finalize(s, clockAt(3000, 2000));
+  S.dropSecrets(s);
+  assert.equal(s.unlock, undefined, '確定後は解除の検証値を消す');
+  assert.ok(s.questions);
+  // 確定後に端末内の答案を書き換えると、記録と一致しない（教員の確認事項になる。自動で減点しない）
+  const tampered = structuredClone(s);
+  tampered.answers.q1.ア = '9';
+  assert.equal(S.answersMatchChain(tampered), false);
+  assert.ok(S.reviewNotes(tampered).some((n) => /一致しません/.test(n.text)));
+  assert.throws(() => S.setCell(s, clockAt(4000, 3000), 'q1', 'ア', '9'));
+  S.markSubmitted(s, clockAt(5000, 4000), null);
+  S.dropSecrets(s);
+  assert.equal(s.questions, undefined, '提出後は問題を消す');
+  const n = S.start(S.createSession({ examId: 'e2', attemptId: 'a2', mode: 'normal', durationMs: 60000, questionIds: ['q1'] }), clockAt(0, 0));
+  n.questions = [1];
+  S.finalize(n, clockAt(1, 1)); S.markSubmitted(n, clockAt(2, 2)); S.dropSecrets(n);
+  assert.deepEqual(n.questions, [1], '通常モードには影響しない');
+});

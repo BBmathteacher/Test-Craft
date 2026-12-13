@@ -60,7 +60,11 @@ async function boot() {
   badge.textContent = demo ? 'デモ（端末内・合成データ）' : ctx.backend.emulator ? 'エミュレータ（開発用・合成データ）' : '';
   badge.className = 'badge ' + (demo || ctx.backend.emulator ? 'demo' : '');
   if (demo) await ctx.backend.seedDemo();
-  $('#signout').onclick = async () => { await ctx.backend.signOut(); location.hash = '#/'; };
+  $('#signout').onclick = async () => {
+    // 外部連携のトークン（教員が入力、sessionStorage のみ）もログアウト時に消す。端末内の答案（未提出を含む）は消さない
+    try { for (const k of ['tc-spectra-token', 'tc-quantum-token']) sessionStorage.removeItem(k); } catch { /* 保存領域が使えない端末 */ }
+    await ctx.backend.signOut(); location.hash = '#/';
+  };
   ctx.backend.onAuth(async (user) => {
     $('#signout').hidden = !user;
     try { await loadProfile(user); } catch (e) { console.error(e); ctx.profile = null; return ctx.render('<div class="card"><h2>利用者情報を確認できません</h2><p>再読み込みしてください。</p></div>'); }

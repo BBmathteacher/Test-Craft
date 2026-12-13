@@ -135,10 +135,13 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
-      // 本番環境モードの鍵片：開始時刻（keyReleaseAt）以降、受験できる生徒だけが読める。配信後は変更不可
+      // 本番環境モードの鍵片：開始時刻（keyReleaseAt）以降、受付終了（closesAt）まで、受験できる生徒だけが読める。
+      // 受付終了・テストの終了（closed）で失効（生徒は読めない）。配信後は変更不可
       match /release/{name} {
         allow get: if ownsExam(examId) || (signedIn() && studentMayRead(examId, exam(examId))
-          && exam(examId).keyReleaseAt is timestamp && request.time >= exam(examId).keyReleaseAt);
+          && exam(examId).status == 'published'
+          && exam(examId).keyReleaseAt is timestamp && request.time >= exam(examId).keyReleaseAt
+          && request.time <= exam(examId).closesAt);
         allow list: if ownsExam(examId);
         allow create: if ownsExam(examId) && exam(examId).status == 'draft' && name == 'key'
           && data().keys().hasOnly(['share']) && data().share is string && data().share.matches('^[0-9a-f]{32}$');

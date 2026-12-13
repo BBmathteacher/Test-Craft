@@ -65,7 +65,14 @@ export class FirestoreBackend {
     let timer;
     const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error('応答がありません'), { code: 'unavailable' })), timeoutMs); });
     try {
-      const s = await Promise.race([this.fs.getDocFromServer(this.ref(path)), timeout]);
+      let s = await Promise.race([this.fs.getDocFromServer(this.ref(path)), timeout]);
+      // getDocFromServer でも、送信待ちの書き込みは結果に重ねて返される（エミュレータで確認）。
+      // 送信待ちがあれば、サーバーの受理・拒否が決まるまで待って読み直す。決まらなければ確定値なしとして失敗する
+      if (s.metadata?.hasPendingWrites) {
+        if (this.fs.waitForPendingWrites) await Promise.race([this.fs.waitForPendingWrites(this.db), timeout]);
+        s = await Promise.race([this.fs.getDocFromServer(this.ref(path)), timeout]);
+        if (s.metadata?.hasPendingWrites) throw Object.assign(new Error('サーバーで確定していない変更があります'), { code: 'unavailable' });
+      }
       return s.exists() ? this.fromStore(s.data()) : null;
     } catch (e) {
       if (e.code === 'permission-denied') return null;

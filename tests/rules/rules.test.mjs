@@ -134,7 +134,14 @@ test('本番環境モード：開始の鍵片は開始時刻まで生徒に読�
     await setDoc(doc(db, 'exams/kr2'), publishedExam({ mode: 'secure', packageOpenAt: past(), uploadUntil: future(120), package: { cipher: 'x' }, keyReleaseAt: past() }));
     await setDoc(doc(db, 'exams/kr2/release/key'), { share });
     await setDoc(doc(db, 'users/s9'), { role: 'student', status: 'approved', displayName: 'demo-s9', createdAt: past() });
+    // 失効：受付終了後・終了（closed）にしたテスト
+    await setDoc(doc(db, 'exams/kr3'), publishedExam({ mode: 'secure', packageOpenAt: past(), uploadUntil: future(120), package: { cipher: 'x' }, keyReleaseAt: past(), closesAt: past() }));
+    await setDoc(doc(db, 'exams/kr3/release/key'), { share });
+    await setDoc(doc(db, 'exams/kr4'), publishedExam({ mode: 'secure', status: 'closed', packageOpenAt: past(), uploadUntil: future(120), package: { cipher: 'x' }, keyReleaseAt: past() }));
+    await setDoc(doc(db, 'exams/kr4/release/key'), { share });
   });
+  await assertFails(getDoc(doc(as('s1'), 'exams/kr3/release/key')), '受付終了後は鍵片を読めない（失効）');
+  await assertFails(getDoc(doc(as('s1'), 'exams/kr4/release/key')), '終了したテストの鍵片は読めない（失効）');
   await assertSucceeds(getDoc(doc(as('s1'), 'exams/kr1')), '暗号化パッケージは事前取得できる');
   await assertFails(getDoc(doc(as('s1'), 'exams/kr1/release/key')), '開始前は鍵片を読めない');
   await assertSucceeds(getDoc(doc(as('s1'), 'exams/kr2/release/key')), '開始後は読める');

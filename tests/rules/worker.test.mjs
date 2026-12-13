@@ -130,3 +130,45 @@ test('終了から3日を過ぎた試験は読み取らない（読み取り回�
   assert.equal(r.exams, 1);
   assert.ok(r.reads < 12, 'reads=' + r.reads);
 });
+
+test('救済処理（--rescue）：3日を超えて未採点の試験を採点し、最終確認済みにする。範囲外・確認済みは対象外', async () => {
+  await env.clearFirestore();
+  const key = buildTemplate('5', { points: 10 });
+  const ts = (ms) => fs.Timestamp.fromMillis(ms);
+  const now = Date.now(), day = 86400000;
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const exam = (closesAt, extra = {}) => ({ ownerUid: 't1', classId: 'c1', title: '合成', kind: 'main', mode: 'normal', status: 'closed', minutes: 10,
+      opensAt: ts(closesAt - 7200000), closesAt: ts(closesAt), questions: [{ id: 'q1', no: 1, points: 10, template: publicTemplate(key) }], contentDigest: 'd', ...extra });
+    // r5：5日前に終了・未採点（ワーカーが止まっていた想定）
+    await fs.setDoc(fs.doc(db, 'exams/r5'), exam(now - 5 * day));
+    // r6：6日前に終了、本番環境モードで受付期限が遅く、前回の確認後に提出された
+    await fs.setDoc(fs.doc(db, 'exams/r6'), exam(now - 6 * day, { mode: 'secure', uploadUntil: ts(now - 4 * day) }));
+    await fs.setDoc(fs.doc(db, 'exams/r6/locks/worker'), { checkedAt: now - 5 * day, final: true });
+    // done：最終確認済み → 対象外
+    await fs.setDoc(fs.doc(db, 'exams/done'), exam(now - 5 * day));
+    await fs.setDoc(fs.doc(db, 'exams/done/locks/worker'), { checkedAt: now - day, final: true });
+    // old：救済の範囲（既定 30 日）より前 → 対象外
+    await fs.setDoc(fs.doc(db, 'exams/old'), exam(now - 40 * day));
+    for (const id of ['r5', 'r6', 'done', 'old']) {
+      await fs.setDoc(fs.doc(db, `exams/${id}/keys/main`), { keys: { q1: key } });
+      await fs.setDoc(fs.doc(db, `exams/${id}/attempts/s1`), { uid: 's1', status: 'submitted', minutes: 10, startedAt: ts(now - 40 * day), answers: { q1: { ア: '5' } } });
+    }
+  });
+  const rescueRun = () => promisify(execFile)('node', ['worker/grader.mjs', '--rescue'], { env: { ...process.env, GCLOUD_PROJECT: PROJECT }, encoding: 'utf8' }).then((r) => JSON.parse(r.stdout.trim().split('\n').filter((l) => l.includes('"event":"rescue"')).pop()));
+  // 通常の実行（3日以内）では拾われない
+  assert.equal(lastRun(await runAsync()).exams, 0);
+  const r1 = await rescueRun();
+  assert.deepEqual(r1.results.map((x) => x.exam), ['r6', 'r5'], '古い順');
+  assert.ok(r1.results.every((x) => x.graded === 1));
+  assert.equal(r1.errors, 0);
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    assert.equal((await fs.getDoc(fs.doc(db, 'exams/r5/locks/worker'))).data().final, true);
+    assert.equal((await fs.getDocs(fs.collection(db, 'exams/old/results'))).size, 0, '範囲外は採点しない');
+    assert.equal((await fs.getDocs(fs.collection(db, 'exams/done/results'))).size, 0, '確認済みは採点しない');
+    assert.equal((await fs.getDoc(fs.doc(db, 'exams/r5/results/s1'))).data().released, false, '返却は教員が行う');
+  });
+  const r2 = await rescueRun();
+  assert.equal(r2.exams, 0, '2回目は対象なし');
+});
