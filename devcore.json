@@ -244,7 +244,7 @@
     "firestoreWritesPerDay": null,
     "storageBytes": null,
     "egressBytesPerMonth": null,
-    "estimate": "テスト1回（100人）で読み取り約2,600〜5,000・書き込み約900〜1,900（docs/CAPACITY.md）",
+    "estimate": "テスト1回（100人）で読み取り約2,600〜5,000・書き込み約900〜1,900。設計目標 25,000回/日 に対し1日5回まで（docs/CAPACITY.md）",
     "notes": "本番の実測値は管理者承認後に取得。未取得の値は null"
   },
   "handover": "HANDOVER.md",
