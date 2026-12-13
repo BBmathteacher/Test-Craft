@@ -1,20 +1,44 @@
 # HANDOVER — Test Craft
 
-最終更新：2026-12-09　担当：Claude（Dev Core からの共通ファイル整備）
+最終更新：2026-12-13　担当：Claude（TEST CRAFT Ver.1.0 総合開発）
 
 ## 現在地
-- 試作 0.8（単一の index.html、端末内保存）。GitHub Pages で公開中
+- 開発ブランチ `claude/eager-mendel-kw1efx` に Ver.1.0.0-rc.1 を実装した。main（公開中の 0.8）には未マージ。
+- Firebase 未接続（`app/config.js` の `firebase: null`）。デモ（端末内・合成データ）で全機能が動く。
+- テスト：単体19、Rules・業務・ワーカー・負荷15（エミュレータ）、ブラウザ通し21。すべて合格（2026-12-13）。
+- 状態の区分（詳細は `devcore.json` の features.state）
+  - 実装済み：教員・生徒画面、解答欄、採点、返却、再テスト、Rules
+  - モック：SPECTRA（実接続のコードはあるが未検証）
+  - ローカル代替：QUANTUM（quantum-lite。QUANTUM 本体の API は未実装）
+  - 実機検証待ち：本番環境モード、カメラ撮影、学校の端末での表示
 
-## 未完了・既知の問題
-- コミットは2件のみで、0.8 までの変更内容の記録がない
-- 端末内保存のため、端末を変えるとデータを引き継げない
+## 次の作業（優先順）
+1. 管理者承認：TEST CRAFT 専用 Firebase プロジェクトの作成（Spark）。
+   - `app/config.js` に設定を記入する。
+   - `firebase deploy --only firestore:rules,firestore:indexes,storage` を実行する。
+   - `admins/{uid}` をコンソールで登録する。
+2. 管理者確認：画像を Firestore に保存する方針（Storage は Blaze が必要）。
+3. 本番環境モードの実機検証（docs/SECURE-MODE.md の表）。
+4. SPECTRA 側：Test Craft 用トークン・CORS（docs/INTEGRATION-SPECTRA.md）。
+5. QUANTUM 側：`testcraft-quantum-v1` の API（docs/INTEGRATION-QUANTUM.md）。
+6. 採点ワーカーの実行場所の決定（`node worker/grader.mjs --interval 300`。サービスアカウント鍵はリポジトリに置かない）。
+7. 管理者承認後：main へのマージ（GitHub Pages の表示が 1.0 に切り替わる。0.8 は `legacy/v0.8/` に残る）。
 
-## 次の作業
-1. クラウド保存の方式決定
-2. 主要フローの自動テスト
+## 緊急遮断
+`firestore.lockdown.rules` を一時的に `firebase.json` の rules に指定してデプロイすると、すべての読み書きを拒否する。
+戻すときは `firestore.rules` に戻して再デプロイする。
 
 ## 注意（壊してはいけないもの・承認待ち）
-- 生徒の答案・得点をログに出さない
+- 生徒の氏名・答案・得点をログ・テストデータ・コミットに含めない。名簿は番号のみ。
+- 正答（keys）を配信データ（exams）に入れない。`publicTemplate` を使う。
+- 未検証の模範解答を自動で正式採用しない（`approvalBlockers`）。
+- 停止記録を理由に自動で0点にしない。採点できない答案は「要確認」。
+- 保存期間は未確定のため、自動削除を入れない。
+- 本番データの変更、課金の変更、正式公開、main へのマージは、管理者の承認まで保留。
+
+## 開発環境メモ
+- エミュレータには Java が必要。プロジェクトIDは `demo-` で始まるもの（本番に接続しない）。
+- E2E は `?spectra=mock` を使う。pdf.js はテストでは node_modules から配信する。
 
 ## 状態の根拠
-`devcore.json` の各機能の `evidence` を参照。確認できなかったことは「未確認」と書いています。
+`devcore.json` の各機能の `evidence`、`tests/`、`.github/workflows/ci.yml` を参照。
