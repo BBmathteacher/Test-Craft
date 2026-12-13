@@ -1,0 +1,13 @@
+{
+  "name": "test-craft",
+  "version": "1.0.0-rc.1",
+  "private": true,
+  "type": "module",
+  "description": "TEST CRAFT 小テスト・確認テスト（BB Education）",
+  "scripts": {
+    "test": "node --test tests/unit/*.test.mjs",
+    "test:rules": "firebase emulators:exec --project demo-testcraft --only firestore,storage \"node tests/rules/rules.test.mjs\"",
+    "test:e2e": "node tests/e2e/flow.test.mjs",
+    "serve": "http-server -p 8080 -c-1 ."
+  }
+}
