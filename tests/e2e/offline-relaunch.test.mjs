@@ -53,6 +53,12 @@ async function step(name, fn) {
     throw e;
   }
 }
+// Safari の強制終了に相当：画面のプロセスを即座に落とす（終了処理・通信状態の変化を発生させない）。
+// （Playwright の close はオフラインの設定を戻してから閉じるため、その間に「通信が復帰した」が記録されることがある）
+async function kill() {
+  await page.goto('chrome://crash').catch(() => {});
+  await ctx.close();
+}
 // ブラウザ（端末）を起動する。profileDir は終了しても残る（Safari の保存領域に相当）
 async function launch({ offline = false, routeSdk = false } = {}) {
   ctx = await chromium.launchPersistentContext(profileDir, { offline, viewport: { width: 1024, height: 1366 } });
@@ -158,6 +164,10 @@ try {
     if (await page.locator('#getkey').count()) await page.click('#getkey'); // 開始時刻以降は開いた時点で自動で受け取る
     await page.waitForSelector('#ks >> text=受け取り済み');
     await ctx.setOffline(true);
+    // 機内モードにしてからアプリを開き直す（前の手順の通信状態の変化が受験に混ざらないように。オフライン起動からの開始も確認）
+    await page.reload(); // 同じテストの画面のまま開き直る（Service Worker から起動、端末内の問題データで開始画面）
+    await page.waitForSelector('#ks >> text=受け取り済み', { timeout: 20000 });
+    assert.match(await page.textContent('#who'), /オフライン/);
     await page.check('#ready');
     await page.fill('#sc', startCode);
     await page.click('#go');
@@ -165,6 +175,8 @@ try {
     await page.click('[data-k="5"]');
     await page.waitForFunction(() => document.querySelector('#saved')?.textContent.includes('保存'));
     const d = await deviceDump();
+    const started = d.idb[`sess:${uid}:${examId}`];
+    assert.equal(started.status, 'running', '開始直後は停止していない：' + JSON.stringify(started.locks));
     assert.equal(d.idb[`pkg:${uid}:${examId}`], undefined, '開始後は暗号化パッケージと開始の鍵を端末に残さない');
     assert.ok(!JSON.stringify(d).includes(share), '開始の鍵（鍵片）が端末に残っていない');
     assert.ok(!JSON.stringify(d).includes(unlockSecret), '解除用の秘密は端末に入らない');
@@ -172,7 +184,7 @@ try {
   });
 
   await step('Safari の終了 → 通信がないまま起動：アプリが開き、答案が残り、停止して教員の確認を求める', async () => {
-    await ctx.close(); // 強制終了に相当（保存領域は残る）
+    await kill(); // 強制終了（保存領域は残る）
     await launch({ offline: true }); // SDK の差し替えなし：Service Worker に保存したものだけで動く
     await page.goto(url + '/?emulator=1#/');
     await page.waitForSelector('text=通信がありません（オフライン）', { timeout: 20000 });
@@ -198,7 +210,7 @@ try {
     let s = await sessOf(examId, uid);
     assert.equal(s.status, 'finalized');
     assert.equal(s.unlock, undefined, '確定後は解除の検証値を消す');
-    await ctx.close();
+    await kill();
     await launch({ offline: true });
     await page.goto(url + `/?emulator=1#/s/exam/${examId}`);
     await page.waitForSelector('text=解答は確定しています');
