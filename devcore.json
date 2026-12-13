@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "app": "Test Craft",
   "repository": "BBmathteacher/Test-Craft",
-  "version": "1.0.0-rc.3（開発ブランチ。公開中は 0.8）",
+  "version": "1.0.0-rc.4（開発ブランチ。公開中は 0.8）",
   "stage": "開発中",
   "publicUrl": "https://bbmathteacher.github.io/Test-Craft/",
-  "updatedAt": "2026-12-13T21:30:00+09:00",
+  "updatedAt": "2026-12-13T23:30:00+09:00",
   "features": [
     {
       "id": "v08-create",
@@ -140,7 +140,7 @@
       "verified": false,
       "released": false,
       "state": "実装済み（エミュレータ・Chromium で検証）・実機検証待ち",
-      "evidence": "app/core/codes.js・firestore.rules・app/data/repo.js、docs/START-CODE-OPTIONS.md、tests/rules・tests/load/secure-100.test.mjs"
+      "evidence": "app/core/codes.js・firestore.rules・app/data/repo.js、docs/START-CODE-OPTIONS.md、tests/rules・tests/load/secure-100.test.mjs。rc.4：受付終了後・終了後の失効を Rules に追加（tests/rules/rules.test.mjs）、開始後に端末から削除"
     },
     {
       "id": "engines",
@@ -186,6 +186,33 @@
       "released": false,
       "state": "実装済み（単体テストで検証）・実機検証待ち",
       "evidence": "app/core/exam-session.js、tests/unit/session.test.mjs、docs/SECURE-MODE.md"
+    },
+    {
+      "id": "offline-exam",
+      "title": "オフライン受験（Service Worker・強制終了後の復元・オフライン再起動の検知・版の切り替え防止・鍵の後始末）",
+      "implemented": true,
+      "verified": false,
+      "released": false,
+      "state": "実装済み・自動テストで検証済み（Chromium）・iPad 実機検証待ち",
+      "evidence": "sw.js、app/sw-client.js、app/core/exam-session.js（resume・dropSecrets・answersMatchChain）。tests/e2e/offline-relaunch.test.mjs 7件・sw-update.test.mjs 4件・tests/unit/session.test.mjs。docs/OFFLINE.md"
+    },
+    {
+      "id": "confirmed-auth",
+      "title": "権限判定にサーバーで確定した値だけを使う（送信待ちの書き込みを使わない）",
+      "implemented": true,
+      "verified": false,
+      "released": false,
+      "state": "実装済み・エミュレータで検証済み・本番 Firebase は未接続",
+      "evidence": "app/data/backend-firestore.js（getServer）、app/main.js（loadProfile）、app/ui/teacher.js。tests/e2e/offline-relaunch.test.mjs・emulator.test.mjs。docs/SECURITY.md"
+    },
+    {
+      "id": "grading-rescue",
+      "title": "採点ワーカー：3日を超えて未採点の試験の救済処理・イメージ検証・最小権限案",
+      "implemented": true,
+      "verified": false,
+      "released": false,
+      "state": "実装済み・エミュレータとコンテナイメージで検証済み・未配置（管理者承認待ち）",
+      "evidence": "worker/grader.mjs（--rescue）、worker/cloudrun/*、tests/rules/worker.test.mjs 7件（Node とイメージの両方）。docs/CLOUD-OPERATIONS.md"
     }
   ],
   "tasks": [
@@ -221,7 +248,7 @@
     },
     {
       "id": "worker-host",
-      "title": "採点ワーカーの配置（Cloud Run ジョブ案を準備済み。鍵なし認証・上限設定。管理者承認後に作成）",
+      "title": "採点ワーカーの配置（イメージ・救済処理・最小権限案まで rc.4 で検証。予算アラート・ジョブ作成は管理者承認後）",
       "status": "開発中",
       "priority": "中"
     },
@@ -263,8 +290,8 @@
     },
     {
       "id": "offline-launch",
-      "title": "オフライン起動（Service Worker）の検討。受験中に Safari を閉じた場合の再開",
-      "status": "未着手",
+      "title": "オフライン起動（Service Worker）。実装・自動テスト済み（rc.4）。iPad 実機の確認が残る",
+      "status": "完了",
       "priority": "中"
     },
     {
@@ -272,15 +299,21 @@
       "title": "解析の読み違いの研究（規則の改善・教員修正の記録の活用）",
       "status": "開発中",
       "priority": "中"
+    },
+    {
+      "id": "device-offline",
+      "title": "iPad Safari でのオフライン起動・強制終了後の復元・版の更新の実機確認（docs/IPAD-VERIFICATION.md の 8）",
+      "status": "未着手",
+      "priority": "高"
     }
   ],
   "bugs": [],
   "tests": {
-    "lastRunAt": "2026-12-13T21:20:00+09:00",
-    "passed": 111,
+    "lastRunAt": "2026-12-13T23:20:00+09:00",
+    "passed": 131,
     "failed": 0,
     "skipped": 0,
-    "source": "CI 対象：単体43・Rules/業務/ワーカー/攻撃27・負荷6（エミュレータ、10〜150人）・ブラウザ×エミュレータ6・ブラウザ通し29。ほかにローカルのみの結合試験10件合格（解析・検算エンジンの作業コピーが必要）"
+    "source": "ローカル：単体45・Rules/業務/ワーカー/攻撃29・負荷6・ブラウザ×エミュレータ13・ブラウザ通し33（PDF・版の切り替えを含む）、ワーカーのコンテナイメージで7件。CI は push ごとに実行（結果は HANDOVER・Dev Core に記録）"
   },
   "deploy": {
     "status": "success",
