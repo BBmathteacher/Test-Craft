@@ -57,13 +57,13 @@ async function route() {
   const p = ctx.profile || (await ctx.refreshProfile());
   const path = (location.hash || '#/').slice(1);
   try {
-    if (p.isAdmin && (path === '/' || path.startsWith('/admin'))) return adminScreen();
+    if (p.isAdmin && (path === '/' || path.startsWith('/admin'))) return await adminScreen();
     if (!p.role) return registerScreen();
     if (p.role === 'teacher') {
       if (p.status !== 'approved') return ctx.render(`<div class="card"><h2>管理者の承認待ち</h2><p>教員として利用するには、管理者の承認が必要です。承認後に再読み込みしてください。</p></div>`);
-      return teacher.route(ctx, path);
+      return await teacher.route(ctx, path);
     }
-    return student.route(ctx, path);
+    return await student.route(ctx, path); // await：画面の非同期エラーも下の catch で表示する
   } catch (e) {
     console.error(e);
     ctx.render(`<div class="card"><h2>表示できませんでした</h2><p class="muted">${esc(e.message || e)}</p><a class="btn ghost" href="#/">トップへ</a></div>`);
