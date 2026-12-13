@@ -1,0 +1,16 @@
+# 採点ワーカー専用のカスタムロール（案）。roles/datastore.user から、採点に使わない権限を除いたもの。
+# 適用（管理者の承認後）：gcloud iam roles create testcraftGrader --project <PROJECT_ID> --file worker/cloudrun/iam/grader-role.yaml
+# 注意：Firestore の IAM はコレクション単位で絞れない（データベース全体の読み書き）。
+#       対象の制限はワーカーのコード（採点・ロック・結果の保存だけ）と、ログ・監査で担保する。
+#       最小の権限で動くかは検証用プロジェクトで確認する（未検証。不足があれば追加理由を記録して足す）。
+title: TEST CRAFT grader (least privilege)
+description: Read exams/keys/attempts and write results/locks/metrics for TEST CRAFT grading worker. No admin, no index or rules changes.
+stage: BETA
+includedPermissions:
+  - datastore.databases.get
+  - datastore.databases.getMetadata
+  - datastore.entities.get
+  - datastore.entities.list
+  - datastore.entities.create
+  - datastore.entities.update
+  - datastore.entities.delete   # 採点ロック（exams/{id}/locks/grading）の解放に使う

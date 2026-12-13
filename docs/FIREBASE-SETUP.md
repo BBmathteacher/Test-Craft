@@ -1,5 +1,8 @@
 # 専用 Firebase の設定手順（管理者用・承認後に実施）
 
+版：**rc.4 で確定した手順**（実施は未。実施後に結果を記録する）。順番：検証用（staging）で 0〜8 をすべて行い、
+合格してから本番（production）で 1〜8 を行う。
+
 **この手順は管理者の承認後に実施します。** 開発・自動テストは Firebase エミュレータ（`demo-testcraft`）だけを使い、実在のプロジェクトには接続しません。
 プロジェクト ID・API キーなどの値は、作成後に管理者が記入します（このリポジトリには入れません）。
 
@@ -59,8 +62,28 @@ firebase deploy --project staging --only firestore:rules,firestore:indexes
 - App Check は Rules の代わりではありません。正答・他人の答案・成績の保護は Rules で行います（`tests/rules/attacks.test.mjs`）。
 - reCAPTCHA の無料枠・単価は導入時に公式の料金表で確認します（未確認の値は記載しません）。
 
-## 6. 本番接続の前に確認すること
+## 6. 公開ページと Service Worker（オフライン受験）
 
-- [ ] `npm run test:rules`・`npm run test:emulator`・`npm run test:load` が合格
+1. 公開ページは HTTPS で配信する（Service Worker は HTTPS か localhost でしか動かない）。
+2. `sw.js` はページと同じフォルダに置く（範囲はそのフォルダ以下）。公開前に `npm run check:sw` で保存一覧が最新か確認する
+   （CI でも確認）。`app/` などを変えたら `npm run build:sw` を実行してからコミットする。
+3. `sw.js` の HTTP キャッシュは短くする（GitHub Pages は既定で 10 分。ブラウザは `updateViaCache: 'none'` で sw.js を取り直す）。
+4. 新しい版の公開は**試験の時間帯を避ける**。受験中の端末は新しい版に切り替わらない（受験が終わって「更新する」を押すか、
+   すべての画面を閉じた後）。版の切り替えでは、古い版と新しい版のファイルが混ざらない（`tests/e2e/sw-update.test.mjs`）。
+5. Firebase SDK（gstatic の版固定 URL）も端末に保存される。SDK の版を上げるときは `app/data/backend-firestore.js` と `sw.js` の
+   `SDK_VERSION` を同時に変える。
+6. 認証の情報（Firebase Auth の IndexedDB）はオフライン再起動に必要なため、端末に残る（ログアウトで消える）。
+
+## 7. 採点ワーカー・権限・費用の上限（Blaze が必要。別途承認）
+
+- 手順：`docs/GRADING-WORKER.md`、権限と上限：`docs/CLOUD-OPERATIONS.md`
+- 予算アラートを課金の設定より先に作る。金額は管理者が決める（未定）。
+
+## 8. 本番接続の前に確認すること
+
+- [ ] `npm test`・`npm run check:sw`・`npm run test:rules`・`npm run test:e2e`・`npm run test:emulator`・`npm run test:load` が合格（CI）
 - [ ] 検証用プロジェクトで、教員の承認・クラス参加・受験・採点・返却を合成アカウントで確認
-- [ ] 本番環境モードの実機検証（`docs/IPAD-VERIFICATION.md`）
+- [ ] 検証用プロジェクトで、`getDocFromServer` による利用者情報の確認（承認待ちの教員・生徒が教員の画面に入れない）
+- [ ] 本番環境モードの実機検証（`docs/IPAD-VERIFICATION.md`：オフライン再起動・Safari の終了・版の更新を含む）
+- [ ] 公開リポジトリに鍵・トークン・実在の個人情報がない（`docs/SECURITY.md` の確認手順）
+- [ ] 管理者が `admins/{uid}` を作成し、本番の教員を承認
