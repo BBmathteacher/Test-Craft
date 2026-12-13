@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "app": "Test Craft",
   "repository": "BBmathteacher/Test-Craft",
-  "version": "1.0.0-rc.2（開発ブランチ。公開中は 0.8）",
+  "version": "1.0.0-rc.3（開発ブランチ。公開中は 0.8）",
   "stage": "開発中",
   "publicUrl": "https://bbmathteacher.github.io/Test-Craft/",
-  "updatedAt": "2026-12-13T19:30:00+09:00",
+  "updatedAt": "2026-12-13T21:30:00+09:00",
   "features": [
     {
       "id": "v08-create",
@@ -67,8 +67,8 @@
       "implemented": true,
       "verified": false,
       "released": false,
-      "state": "実接続コードあり・未検証（SPECTRA 側の連携 API はレビュー中）。MOCK・手入力と画面で区別",
-      "evidence": "app/integrations/spectra.js・engines.js、docs/INTEGRATION-SPECTRA.md"
+      "state": "ローカルで通し検証済み（合成の印刷問題・FREE の読み取り）・未配置。読み取りだけの結果は要確認。MOCK・手入力と画面で区別",
+      "evidence": "app/integrations/spectra.js、tests/integration/engines.test.mjs 10件合格（ローカル）、tests/unit/spectra-adapter.test.mjs、docs/INTEGRATION-SPECTRA.md"
     },
     {
       "id": "quantum",
@@ -76,8 +76,8 @@
       "implemented": true,
       "verified": false,
       "released": false,
-      "state": "ローカル代替エンジンで実装済み。QUANTUM 本体の連携 API はレビュー中（実接続は未検証）。実エンジン・代替を画面で区別",
-      "evidence": "app/core/quantum-lite.js・app/integrations/quantum.js・engines.js、tests/unit/invalidation.test.mjs、docs/INTEGRATION-QUANTUM.md"
+      "state": "ローカルで通し検証済み（模範解答・独立検算・類題・予備・解答欄）・未配置。未接続時はローカル代替エンジン。実エンジン・代替を画面で区別",
+      "evidence": "app/integrations/quantum.js、tests/integration/engines.test.mjs、tests/unit/invalidation.test.mjs（再試行・同一キー）、docs/INTEGRATION-QUANTUM.md"
     },
     {
       "id": "answer-format",
@@ -94,8 +94,8 @@
       "implemented": true,
       "verified": false,
       "released": false,
-      "state": "実装済み（エミュレータで検証）",
-      "evidence": "app/core/grader.js・app/data/repo.js・worker/grader.mjs。Rules/業務フロー/ワーカーのテスト合格"
+      "state": "実装済み（エミュレータで検証）。教員端末での採点は暫定運用。Cloud Run ジョブ案を準備（未配置）",
+      "evidence": "app/core/grader.js・app/data/repo.js・worker/（Dockerfile・cloudrun/job.example.yaml）、tests/rules/worker.test.mjs 6件、docs/GRADING-WORKER.md"
     },
     {
       "id": "retest",
@@ -112,8 +112,8 @@
       "implemented": true,
       "verified": false,
       "released": false,
-      "state": "実験機能・実機検証待ち。rc.2 で開始の鍵片（時刻で解放）を追加",
-      "evidence": "app/core/exam-session.js・codes.js。tests/e2e/secure.test.mjs 6件合格（Chromium のみ）。docs/SECURE-MODE.md"
+      "state": "実験機能・実機検証待ち。rc.3 で停止中の時間の3案、画面離脱・時刻変更・再起動・二重提出のブラウザ検証",
+      "evidence": "app/core/exam-session.js・codes.js。tests/e2e/secure.test.mjs 6件・secure-extra.test.mjs 8件合格（Chromium のみ）。docs/SECURE-MODE.md"
     },
     {
       "id": "firebase",
@@ -121,17 +121,17 @@
       "implemented": true,
       "verified": false,
       "released": false,
-      "state": "Rules はエミュレータで検証済み。本番プロジェクトは未作成（管理者承認待ち）",
-      "evidence": "firestore.rules・tests/rules（11件）。app/config.js の firebase は null"
+      "state": "Rules・Google 認証・教員承認制をエミュレータ（ブラウザ含む）で検証済み。本番プロジェクトは未作成（管理者承認待ち）",
+      "evidence": "firestore.rules・tests/rules（27件、攻撃の想定を含む）・tests/e2e/emulator.test.mjs 6件、docs/FIREBASE-SETUP.md。app/config.js の firebase は null"
     },
     {
       "id": "load",
-      "title": "生徒100人の負荷試験（通常・本番環境モード・重複再送・返却・再テスト配信）",
+      "title": "負荷試験（10・40・100・150人、工程別の読み取り・書き込み・通信量・時間）",
       "implemented": true,
       "verified": false,
       "released": false,
-      "state": "エミュレータで実施（本番未計測）",
-      "evidence": "tests/load/submit-100.test.mjs・secure-100.test.mjs、docs/CAPACITY.md"
+      "state": "エミュレータで実施（本番未計測）。150人でも1日3回のテストまでは 25,000 読み取り以内",
+      "evidence": "tests/load/stages.test.mjs・submit-100・secure-100、docs/CAPACITY.md"
     },
     {
       "id": "key-release",
@@ -168,6 +168,24 @@
       "released": false,
       "state": "準備のみ（サイトキー未設定のため無効）",
       "evidence": "app/config.js・app/data/backend-firestore.js、docs/SECURITY.md"
+    },
+    {
+      "id": "ocr-suspects",
+      "title": "読み違いの可能性の表示と教員修正の記録（指数・根号・分数・符号）",
+      "implemented": true,
+      "verified": false,
+      "released": false,
+      "state": "実装済み（合成データの回帰ケースで検証）。自動では反映せず、照合を必須にする",
+      "evidence": "app/core/ocr-suspects.js・correction-record.js、tests/unit/ocr-suspects.test.mjs、tests/fixtures/misread-cases.json、結合試験"
+    },
+    {
+      "id": "pause-policy",
+      "title": "本番環境モード：停止中の制限時間の扱い（3案から教員が選択）",
+      "implemented": true,
+      "verified": false,
+      "released": false,
+      "state": "実装済み（単体テストで検証）・実機検証待ち",
+      "evidence": "app/core/exam-session.js、tests/unit/session.test.mjs、docs/SECURE-MODE.md"
     }
   ],
   "tasks": [
@@ -191,20 +209,20 @@
     },
     {
       "id": "spectra-link",
-      "title": "SPECTRA 実接続（連携 API のレビュー・配置・トークン発行・接続確認）",
+      "title": "SPECTRA 実接続（ローカル通し検証済み。配置・トークン発行・接続確認）",
       "status": "開発中",
       "priority": "中"
     },
     {
       "id": "quantum-api",
-      "title": "QUANTUM 連携 API のレビュー・配置・トークン発行・接続確認",
+      "title": "QUANTUM 連携（ローカル通し検証済み。配置・トークン発行・接続確認）",
       "status": "開発中",
       "priority": "中"
     },
     {
       "id": "worker-host",
-      "title": "採点ワーカーの実行場所と定期実行の決定（サービスアカウント鍵を作らない方式を推奨）",
-      "status": "未着手",
+      "title": "採点ワーカーの配置（Cloud Run ジョブ案を準備済み。鍵なし認証・上限設定。管理者承認後に作成）",
+      "status": "開発中",
       "priority": "中"
     },
     {
@@ -242,15 +260,27 @@
       "title": "App Check のサイトキー設定と、指標確認後の強制（専用 Firebase 作成後・管理者承認）",
       "status": "未着手",
       "priority": "中"
+    },
+    {
+      "id": "offline-launch",
+      "title": "オフライン起動（Service Worker）の検討。受験中に Safari を閉じた場合の再開",
+      "status": "未着手",
+      "priority": "中"
+    },
+    {
+      "id": "analysis-research",
+      "title": "解析の読み違いの研究（規則の改善・教員修正の記録の活用）",
+      "status": "開発中",
+      "priority": "中"
     }
   ],
   "bugs": [],
   "tests": {
-    "lastRunAt": "2026-12-13T19:20:00+09:00",
-    "passed": 67,
+    "lastRunAt": "2026-12-13T21:20:00+09:00",
+    "passed": 111,
     "failed": 0,
     "skipped": 0,
-    "source": "単体29・Rules/業務/ワーカー15・負荷2（Firestore エミュレータ）・ブラウザ通し21（Playwright Chromium）。CI：.github/workflows/ci.yml"
+    "source": "CI 対象：単体43・Rules/業務/ワーカー/攻撃27・負荷6（エミュレータ、10〜150人）・ブラウザ×エミュレータ6・ブラウザ通し29。ほかにローカルのみの結合試験10件合格（解析・検算エンジンの作業コピーが必要）"
   },
   "deploy": {
     "status": "success",
@@ -267,17 +297,17 @@
     {
       "app": "BB SPECTRA",
       "status": "in-progress",
-      "kind": "問題画像の解析。連携 API はレビュー中。Test Craft 側はモック・実接続コード（未検証）"
+      "kind": "問題画像の解析。ローカルで通し検証済み（FREE の読み取り）。配置・トークン発行は管理者承認待ち"
     },
     {
       "app": "BB QUANTUM",
       "status": "in-progress",
-      "kind": "模範解答・検算・類題の API（契約 testcraft-quantum-v1）。連携 API はレビュー中。未接続時はローカル代替エンジン"
+      "kind": "模範解答・検算・類題の API（契約 testcraft-quantum-v1）。ローカルで通し検証済み。配置は管理者承認待ち。未接続時はローカル代替エンジン"
     },
     {
       "app": "Math Practice",
       "status": "planned",
-      "kind": "反復確認テスト（Math Practice 側の提案文書のみ）"
+      "kind": "反復確認テスト（提案のみ）。読み違いの可能性の表示（app/core/ocr-suspects.js）は依存なしで再利用できる"
     }
   ],
   "resources": {
@@ -286,13 +316,13 @@
     "firestoreWritesPerDay": null,
     "storageBytes": null,
     "egressBytesPerMonth": null,
-    "estimate": "テスト1回（100人）で読み取り約2,600〜5,000・書き込み約900〜1,900。設計目標 25,000回/日 に対し1日5回まで（docs/CAPACITY.md）",
+    "estimate": "テスト1回の読み取り：10人 約430、40人 約1,690、100人 約4,210、150人 約6,310（教員画面5回・一覧3回を含む）。設計目標 25,000回/日 に対し150人で1日3回まで（docs/CAPACITY.md、エミュレータの計数）",
     "notes": "本番の実測値は管理者承認後に取得。未取得の値は null"
   },
   "handover": "HANDOVER.md",
   "secureModeVerification": {
     "status": "実機検証待ち",
-    "automated": "Chromium で E2E 合格",
+    "automated": "Chromium で E2E 合格（停止・解除・時刻変更・画面離脱・再起動・二重提出・停止中の時間）",
     "devices": {
       "iPad": null,
       "Chromebook": null,
@@ -302,12 +332,13 @@
   },
   "securityAudit": {
     "doc": "docs/SECURITY.md",
-    "rulesTests": 12,
+    "rulesTests": 27,
     "openItems": [
       "本番 Firebase 未作成",
       "App Check は準備のみ（未設定）",
-      "採点ワーカーの実行場所（鍵を作らない方式を推奨）",
-      "開始の鍵片：本番 Firestore での request.time の挙動を実機で確認"
+      "採点ワーカー：Cloud Run ジョブ案（未配置）",
+      "開始の鍵片：本番 Firestore での request.time の挙動を実機で確認",
+      "ブランチ初期の履歴に内部名を含むコミット（スカッシュマージを推奨）"
     ]
   }
 }

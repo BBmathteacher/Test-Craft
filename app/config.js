@@ -1,7 +1,7 @@
 // TEST CRAFT の設定。firebase が null の間は「デモ（端末内・合成データ）」で動作する。
 // 本番の Firebase 設定は管理者承認後に記入する（API キーは公開前提の値だが、Rules で保護する）。
 export const CONFIG = {
-  version: '1.0.0-rc.2',
+  version: '1.0.0-rc.3',
   firebase: null,
   // App Check（導入準備のみ）。サイトキーは管理者が専用 Firebase を作成した後に記入する（docs/FIREBASE-PLAN.md）
   appCheck: { provider: 'recaptcha-enterprise', siteKey: null },
