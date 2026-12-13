@@ -44,7 +44,7 @@ test('解答欄：模範解答から共通テスト型の空欄を生成', () =>
   assert.equal(t1.groups[0].points, 5);
   const t2 = buildTemplate('x=1-√2, 1+√2', { points: 10 });
   assert.equal(t2.items.length, 2);
-  assert.deepEqual(t2.unordered, [['g1', 'g2']]);
+  assert.deepEqual(t2.unordered, [{ groups: ['g1', 'g2'] }]);
   assert.equal(t2.groups.reduce((s, g) => s + g.points, 0), 10);
   const t3 = buildTemplate('2^10');
   assert.equal(templateLabel(t3.items[0].parts), 'ア^(イウ)');

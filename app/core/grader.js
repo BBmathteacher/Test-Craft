@@ -31,7 +31,7 @@ export function gradeQuestion(template, answer) {
   if (reasons.length) return { status: 'review', earned: null, max, groups: [], reasons };
 
   const unorderedOf = new Map();
-  for (const set of template.unordered || []) for (const gid of set) unorderedOf.set(gid, set);
+  for (const u of template.unordered || []) { const set = Array.isArray(u) ? u : u.groups; for (const gid of set) unorderedOf.set(gid, set); }
   const results = new Map();
   const handled = new Set();
   for (const g of template.groups) {

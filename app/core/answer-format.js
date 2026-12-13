@@ -70,7 +70,7 @@ export function buildTemplate(modelAnswer, { points = 10 } = {}) {
   distributePoints(groups, points);
   // 「x = a, b」のような複数の解は順不同で採点する
   const head = items[0].prefix;
-  const unordered = items.length > 1 && head && items.slice(1).every((it) => !it.prefix || it.prefix === head) ? [groups.map((g) => g.id)] : [];
+  const unordered = items.length > 1 && head && items.slice(1).every((it) => !it.prefix || it.prefix === head) ? [{ groups: groups.map((g) => g.id) }] : []; // Firestore は入れ子の配列を保存できないため object で包む
   const key = Object.fromEntries(ctx.cells.map((c) => [c.id, c.answer]));
   return { version: 1, items, cells: ctx.cells.map((c) => c.id), key, groups, unordered, alternatives: [] };
 }
