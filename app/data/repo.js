@@ -91,6 +91,7 @@ export class Repo {
   }
   async listExams() { return (await this.b.list('exams', [['ownerUid', '==', this.uid]])).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)); }
   async getExam(id) { const e = await this.b.get('exams/' + id); return e ? { id, ...e } : null; }
+  async listTargets(id) { return this.b.list(`exams/${id}/targets`); }
   async getKeys(id) { return this.b.get(`exams/${id}/keys/main`); }
   async getAsset(examId, sha) { return this.b.get(`exams/${examId}/assets/${sha}`); }
   async closeExam(id) {

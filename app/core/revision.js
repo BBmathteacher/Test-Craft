@@ -85,13 +85,19 @@ export function approvalBlockers(problem) {
   return out;
 }
 
+// 承認の対象：模範解答・解答欄・検算（類題の採否は再テスト側で別に扱う）
+function approvalDigest(problem) {
+  const a = problem.artifacts || {};
+  return digest({ r: problem.revisionId, m: a.modelAnswer ?? null, t: a.template ?? null, v: a.verification?.status ?? null, c: !!a.teacherConfirmedUnverified });
+}
+
 export function approveProblem(problem, teacherId, at = Date.now()) {
   const blockers = approvalBlockers(problem);
   if (blockers.length) throw new Error(blockers.join(' / '));
-  return { ...problem, approval: { by: teacherId, at, revisionId: problem.revisionId, artifactsDigest: digest(problem.artifacts) } };
+  return { ...problem, approval: { by: teacherId, at, revisionId: problem.revisionId, artifactsDigest: approvalDigest(problem) } };
 }
 
 export function isApproved(problem) {
   return !!problem.approval && problem.approval.revisionId === problem.revisionId
-    && problem.approval.artifactsDigest === digest(problem.artifacts);
+    && problem.approval.artifactsDigest === approvalDigest(problem);
 }
