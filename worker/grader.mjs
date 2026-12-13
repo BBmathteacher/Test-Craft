@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // TEST CRAFT 採点ワーカー（サーバー側の自動採点）。
-// Spark（無料）プランでは Cloud Functions を使えないため、SPECTRA・QUANTUM と同じ VM などで常駐させる。
-// 認証：GOOGLE_APPLICATION_CREDENTIALS（サービスアカウント。リポジトリに置かない）
+// Spark（無料）プランでは Cloud Functions を使えないため、Firebase の外（サーバー・定期実行の環境）で動かす。
+// 認証：アプリケーションのデフォルト認証情報（ADC）。Google Cloud 上では実行環境に接続したサービスアカウントを使い、
+//       鍵ファイルを作らない。やむを得ず鍵を使う場合も GOOGLE_APPLICATION_CREDENTIALS で指定し、リポジトリに置かない。
 // 使い方：node worker/grader.mjs --once | --interval 300 | --exam <examId>
 // 動作：終了時刻を過ぎた（または提出済みの）試験の答案を採点し、results に「未返却」で保存する。返却は教員が行う。
 import { initializeApp, applicationDefault } from 'firebase-admin/app';
