@@ -9,6 +9,14 @@ import { buildTemplate, publicTemplate } from '../../app/core/answer-format.js';
 
 let env;
 const PROJECT = 'demo-testcraft-worker';
+// WORKER_IMAGE を指定すると、同じテストを Cloud Run 用のコンテナイメージで実行する（docker build -f worker/Dockerfile で作成）
+const IMAGE = process.env.WORKER_IMAGE || null;
+function worker(args, extra = {}) {
+  const envs = { GCLOUD_PROJECT: PROJECT, ...extra };
+  if (!IMAGE) return ['node', ['worker/grader.mjs', ...args], { env: { ...process.env, ...envs }, encoding: 'utf8' }];
+  const e = { ...envs, FIRESTORE_EMULATOR_HOST: process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8180' };
+  return ['docker', ['run', '--rm', '--network', 'host', ...Object.entries(e).flatMap(([k, v]) => ['-e', `${k}=${v}`]), IMAGE, ...args], { env: process.env, encoding: 'utf8' }];
+}
 before(async () => {
   const [host, port] = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8180').split(':');
   env = await initializeTestEnvironment({ projectId: PROJECT, firestore: { host, port: Number(port), rules: 'service cloud.firestore { match /{d=**} { allow read, write: if false; } }' } });
@@ -32,7 +40,7 @@ test('終了した試験だけを採点し、未返却で保存。二重実行�
     await fs.setDoc(fs.doc(db, 'exams/open'), { ...exam, status: 'published', closesAt: ts(now + 600000) });
     await fs.setDoc(fs.doc(db, 'exams/open/attempts/s1'), { uid: 's1', status: 'submitted', minutes: 10, startedAt: ts(now - 1000), answers: {} });
   });
-  const run = () => execFileSync('node', ['worker/grader.mjs', '--once'], { env: { ...process.env, GCLOUD_PROJECT: PROJECT }, encoding: 'utf8' });
+  const run = () => execFileSync(...worker(['--once']));
   const out1 = run();
   assert.match(out1, /"graded":2/);
   assert.doesNotMatch(out1, /s1|s2/, 'ログに生徒IDを出さない');
@@ -50,7 +58,7 @@ test('終了した試験だけを採点し、未返却で保存。二重実行�
   assert.equal(by.s1.released, false, '返却は教員が行う');
 });
 
-const runAsync = (extra = {}) => promisify(execFile)('node', ['worker/grader.mjs', '--once'], { env: { ...process.env, GCLOUD_PROJECT: PROJECT, ...extra }, encoding: 'utf8' }).then((r) => r.stdout);
+const runAsync = (extra = {}) => promisify(execFile)(...worker(['--once'], extra)).then((r) => r.stdout);
 async function seedClosed(ids) {
   await env.clearFirestore();
   const key = buildTemplate('5', { points: 10 });
@@ -155,7 +163,7 @@ test('救済処理（--rescue）：3日を超えて未採点の試験を採点�
       await fs.setDoc(fs.doc(db, `exams/${id}/attempts/s1`), { uid: 's1', status: 'submitted', minutes: 10, startedAt: ts(now - 40 * day), answers: { q1: { ア: '5' } } });
     }
   });
-  const rescueRun = () => promisify(execFile)('node', ['worker/grader.mjs', '--rescue'], { env: { ...process.env, GCLOUD_PROJECT: PROJECT }, encoding: 'utf8' }).then((r) => JSON.parse(r.stdout.trim().split('\n').filter((l) => l.includes('"event":"rescue"')).pop()));
+  const rescueRun = () => promisify(execFile)(...worker(['--rescue'])).then((r) => JSON.parse(r.stdout.trim().split('\n').filter((l) => l.includes('"event":"rescue"')).pop()));
   // 通常の実行（3日以内）では拾われない
   assert.equal(lastRun(await runAsync()).exams, 0);
   const r1 = await rescueRun();
